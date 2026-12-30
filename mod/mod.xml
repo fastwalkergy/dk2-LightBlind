@@ -1,0 +1,57 @@
+<Mod
+	title="Light Blind - Tactical Dazzle"
+	description="[b]说明：[/b]Steam 页面放不下这么多文字，完整说明请前往仓库 README 或用浏览器翻译查看：https://github.com/fastwalkergy/dk2-LightBlind/blob/main/README.md
+
+[b]汉化：[/b]需要中文汉化可以订阅 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3864897450]Translation Framework（dk2_i18n）[/url] 插件。
+
+[h1]重要[/h1]
+不要与原版 era's Lights and Lasers 同时启用！二者 Hook 同一段游戏代码，只能保留其中一个。
+
+[h1]English[/h1]
+[b]Light Blind - Tactical Dazzle[/b], the Light Blind edition based on era's Lights and Lasers: tactical lights that actually blind.
+
+Visible lasers, IR lasers, tactical lights, per-gun laser/light origins, colors and the Engagement behavior (lights/lasers on or strobing while aiming and shooting) are all still here and configurable in the Modloader menu.
+
+[h1]IMPORTANT[/h1]
+Do not enable this together with the original era&apos;s Lights and Lasers! They hook the same game code, so keep only one of them enabled.
+
+[h1]Localization[/h1]
+You can subscribe to the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3864897450]Translation Framework (dk2_i18n)[/url] mod for the Chinese localization.
+
+[h1]Light blinding[/h1]
+Shine a tactical light into an enemy&apos;s eyes and it applies the game&apos;s own flashbang stun:
+[list]
+[*][b]Steady light[/b]: dazzles once per exposure (the enemy squints and turns away). The Engagement behavior&apos;s [b]Strobe[/b] keeps re-dazzling while the beam stays on the eyes.
+[*][b]Glance[/b]: a strobing light seen in view without the beam on the eyes gives a share of the blind, limited to a few targets per flash window.
+[*]Walls block it, a turned back isn&apos;t blinded, and the blind shortens with distance (full duration within 2 m, 40% left at the light&apos;s range edge by default).
+[*][b]Multi-light stacking[/b]: each additional trooper light actually dazzling the same target adds 50% blind time (adjustable, 0 = off, capped at 3x).
+[*][b]Back-lit alert[/b]: a light that covers an enemy&apos;s turned back alerts it and it turns to investigate the light (can be turned off in the settings).
+[*][b]Shout[/b]: rolled only on a new exposure / new blind; 25% by default when dazzled and 45% when alerted by a light on the turned back, picked at random without immediate repeats from two blind cries / three shouts; global cooldown 2.5 s, 8 s per enemy; the voice stops as soon as the enemy dies.
+[*][b]Teammates[/b]: off by default, so the light only blinds enemies like the flashbang. If enabled, teammates can optionally wear goggles: they ignore glances and take half the time from a direct eye hit.
+[*][b]Arrest targets surrender[/b]: an arrest target (HVT) dazzled by the light immediately stops fighting and switches to a stationary arrest-ready state, so it can be arrested without melee; regular enemies have a small chance (2% by default, adjustable, 0 = off) to surrender and stay in place on each new exposure.
+[*][b]Sound[/b]: turning a light on or off (hotkey/button) and the Engagement behavior&apos;s automatic strobe starting and stopping each play a switch click; continuous strobing stays silent.
+[/list]
+Blinding is 1.5 s by default; set [b]Light blinds[/b] to 0 to turn it off. Duration, glance share and per-flash target cap, facing cone, eye-hit radius, steady exposure time, distance falloff, strobe re-dazzle interval, shout chance, back-lit alert, teammate blinding and goggles, multi-light stacking bonus and regular-enemy surrender chance are all adjustable in the Modloader settings.
+
+[h1]Settings[/h1]
+This mod uses its own Modloader config directory: [b]dk2ml\dk2_lightblind\settings.ini[/b]. It never reads or writes the original or old Light Blind settings files. On first run it migrates the old Light Blind settings from [b]dk2ml\dk2_visible_lasers\light_blind\settings.ini[/b] if present, otherwise copies the original [b]dk2ml\dk2_visible_lasers\settings.ini[/b]. Later, the [b]Copy previous Light Blind settings[/b] or [b]Copy the original mod's settings[/b] button re-imports from either source at any time.
+
+[quote]
+Needs the Door Kickers 2 Modloader (dk2ml): https://github.com/gabrweu/doorkickers-modloader/releases
+
+After enabling the mod you must quit the game completely and start it again. The restart option in the Mods menu does not load DLL mods.
+[/quote]
+Do not enable this together with the original era&apos;s Lights and Lasers: they hook the same game code, so keep only one of them enabled.
+
+[b]Credits:[/b] original mod and code by era (gabrweu): https://github.com/gabrweu/doorkickers-visible-lasers . Light Blind - Tactical Dazzle by GYXS: https://github.com/fastwalkergy/dk2-LightBlind .
+
+[b]Chinese guide:[/b] https://github.com/fastwalkergy/dk2-LightBlind/blob/main/README.md"
+	author="GYXS (孤影)"
+	tags="Other"
+	changeNotes="Light Blind - Tactical Dazzle 更新 / Update
+- 新增多灯叠加：同一目标被多个队友的灯同时有效照射时，每多一盏灯额外增加 50% 致盲时长（可调，0 = 关闭，最高 3 倍） / Multi-light stacking: each additional trooper light dazzling the same target adds 50% blind time (adjustable, 0 = off, capped at 3x)
+- 新增逮捕目标投降：HVT 等可逮捕目标被灯光致盲后立即停止战斗并原地进入待逮捕状态；普通敌人每次新暴露默认 2% 概率投降并停在原地（可在设置调整，0 = 关闭） / Arrest targets and regular enemies now surrender after being dazzled (HVT always, regular enemies 2% by default) and hold position ready for arrest"
+	languageMod=""
+	gameVersion="116"
+	ugcId="3865620245"
+/>

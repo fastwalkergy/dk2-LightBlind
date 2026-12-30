@@ -1,0 +1,149 @@
+era's Lights and Lasers (upstream project)
+===========================================
+
+Original project: https://github.com/gabrweu/doorkickers-visible-lasers
+Original author: era (gabrweu)
+License: MIT
+
+Base commit used by this project:
+57fb1f5032fd2a736ca943ddc3cae090f99a4318 — "add support for the new trooper-wheel button api" (2026-12-05)
+
+The upstream project is distributed by its author under the MIT License below. This notice is kept separate so
+the original author's copyright and permission notice are preserved alongside the LICENSE file of Light Blind -
+Tactical Dazzle.
+
+Files unchanged from the upstream project
+-----------------------------------------
+The files below are byte-for-byte identical to the upstream repository at the base commit above; Light Blind -
+Tactical Dazzle has not modified them. They remain the work of era and are distributed under the original MIT
+License.
+
+- .clang-format
+- cmake/BuildTime.cmake
+- dk2ml/README.md
+- mod/textures/fx/dk2ml_vlasers_cone.dds
+- mod/textures/gui/dk2ml_vlasers_hover.dds
+- mod/textures/gui/dk2ml_vlasers_normal.dds
+- mod/textures/hud/dk2ml_vlasers_behave_none.dds
+- mod/textures/hud/dk2ml_vlasers_behave_off_hover.dds
+- mod/textures/hud/dk2ml_vlasers_behave_off_normal.dds
+- mod/textures/hud/dk2ml_vlasers_behave_on_hover.dds
+- mod/textures/hud/dk2ml_vlasers_behave_on_normal.dds
+- mod/textures/hud/dk2ml_vlasers_light_none.dds
+- mod/textures/hud/dk2ml_vlasers_light_off_hover.dds
+- mod/textures/hud/dk2ml_vlasers_light_off_normal.dds
+- mod/textures/hud/dk2ml_vlasers_light_on_hover.dds
+- mod/textures/hud/dk2ml_vlasers_light_on_normal.dds
+- mod/textures/hud/dk2ml_vlasers_unit_ir_none.dds
+- mod/textures/hud/dk2ml_vlasers_unit_ir_off_hover.dds
+- mod/textures/hud/dk2ml_vlasers_unit_ir_off_normal.dds
+- mod/textures/hud/dk2ml_vlasers_unit_ir_on_hover.dds
+- mod/textures/hud/dk2ml_vlasers_unit_ir_on_normal.dds
+- mod/textures/hud/dk2ml_vlasers_unit_none.dds
+- mod/textures/hud/dk2ml_vlasers_unit_off_hover.dds
+- mod/textures/hud/dk2ml_vlasers_unit_off_normal.dds
+- mod/textures/hud/dk2ml_vlasers_unit_on_hover.dds
+- mod/textures/hud/dk2ml_vlasers_unit_on_normal.dds
+- src/lasers/Guns.cpp
+- tools/build.ps1
+- tools/format.ps1
+- tools/make_fx_texture.ps1
+- tools/make_hud_icon.ps1
+- tools/make_menu_icon.ps1
+- tools/package.ps1
+
+The upstream `demo/` screenshots and videos are not included in this project. No other files from the upstream base
+commit were removed. Other files are either modified by Light Blind - Tactical Dazzle or newly added by it.
+
+Upstream Code and Modifications
+-------------------------------
+Light Blind - Tactical Dazzle is derived from era's Lights and Lasers, using the upstream base commit documented
+above. The upstream code has been selectively modified and extended:
+
+- Unmodified upstream source code: src/lasers/Guns.cpp remains byte-for-byte identical to the upstream version.
+- Substantively modified upstream files: src/Plugin.cpp, src/Lasers.h, src/lasers/Lights.cpp,
+  src/lasers/Engagement.cpp, src/lasers/Lasers.cpp and src/lasers/Units.cpp have been changed to add new settings,
+  integrate the light-blinding gameplay and connect related behavior.
+- Small upstream integrations: src/game/Game.h, src/game/Game.cpp and src/ui/UnitButton.cpp add game/API bindings and
+  sound hooks.
+- Identity-only changes: src/ui/MenuButton.cpp and src/ui/Window.cpp only change the project name and UI strings.
+- New original modules: src/gameplay/Blind.cpp, src/gameplay/BlindAlertBack.cpp, src/gameplay/BlindGame.h,
+  src/gameplay/BlindInternal.h, src/gameplay/BlindPanic.cpp, src/gameplay/BlindSurrender.cpp,
+  src/gameplay/BlindSurrenderHold.cpp, src/gameplay/BlindSurrenderHold.h and src/gameplay/BlindVoice.cpp are newly
+  developed for Light Blind - Tactical Dazzle and implement its core visual-impairment, panic, surrender and
+  voice-related gameplay mechanics.
+
+The complete list of unmodified upstream files is provided above. Modified upstream files may contain portions of
+the original upstream code; those portions remain subject to the original MIT License and retain their applicable
+copyright notices. Modifying them does not remove those obligations.
+
+All newly developed code is contributed by GYXS (孤影), subject to the copyright and licensing terms specified in
+this project's LICENSE file. Copyright in modified files is shared according to actual contribution: era retains
+copyright in the original upstream code and in protected portions retained in modified files; GYXS retains copyright
+in newly added original code and original contributions; jointly authored portions remain the work of their
+respective contributors.
+
+Third-party rights notice: the MIT License applies only to material that the upstream author had the right to
+license. Any third-party trademarks, game assets, or other material that appears in the upstream repository or in
+screenshots/videos remains the property of its respective owners and is not relicensed by this project. The removed
+`demo/` files were excluded for this reason as well.
+
+Vendored Door Kickers 2 Modloader SDK (dk2ml/)
+----------------------------------------------
+`dk2ml/dk2ml.h` and `dk2ml/dk2ml.hpp` are the plugin API headers of the separate Door Kickers 2 Modloader project,
+copied from its `include/` directory:
+
+  https://github.com/gabrweu/doorkickers-modloader
+
+They are not claimed as original era's Lights and Lasers code. The Modloader repository is licensed under the MIT
+License with the following copyright notice:
+
+MIT License
+
+Copyright (c) 2026 gabriel
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+`dk2ml/README.md` is the integration note shipped in the upstream era's Lights and Lasers repository for these
+headers. The Modloader project also bundles MinHook under `tools/third_party/minhook` (BSD-2-Clause); this project
+does not distribute MinHook source or binaries, and the two dk2ml headers above do not include MinHook code.
+
+---------------------------------------------------------------------------
+
+MIT License (era's Lights and Lasers)
+
+Copyright (c) 2026 era
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
