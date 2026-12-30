@@ -191,8 +191,24 @@ void SetInventoryPost(DK2ML_Regs* regs, void*)
     }
 }
 
+bool IsStrobeMode(int mode)
+{
+    return mode == kBehaviorStrobe || mode == kBehaviorRandomStrobe;
+}
+
+bool StrobeOn(void* human, int mode, const Behaviors& behaviors)
+{
+    if (mode == kBehaviorStrobe) {
+        return Engagement_StrobeOn(human, behaviors.strobeHz);
+    }
+    if (mode == kBehaviorRandomStrobe) {
+        return Engagement_RandomStrobeOn(human, behaviors.strobeRandomMinHz, behaviors.strobeRandomMaxHz);
+    }
+    return true; // Steady on
+}
+
 // The switches, overridden by the engagement behavior while engaging.
-bool Shown(void* human, Kind kind, bool hasGear, bool engaging, const Behaviors& behaviors)
+bool Shown(void* human, Kind kind, bool hasGear, bool engaging, const Behaviors& behaviors, int mode)
 {
     if (!hasGear) {
         return false;
@@ -204,7 +220,7 @@ bool Shown(void* human, Kind kind, bool hasGear, bool engaging, const Behaviors&
     if (!wanted && behaviors.onlyIfOn) {
         return false;
     }
-    return behaviors.mode == kBehaviorSteady || Engagement_StrobeOn(human, behaviors.strobeHz);
+    return StrobeOn(human, mode, behaviors);
 }
 
 // Fakes night + NVG to show a visible laser or the light, clears NVG to hide the IR laser. The beam is computed only
@@ -226,12 +242,13 @@ int UpdatePre(DK2ML_Regs* regs, void*)
     const Behaviors& behaviors = Settings_Behaviors(irView);
     bool engaging = (behaviors.onLaser || behaviors.onLight) && Settings_On(kBehaviors) &&
                     Units_On(human, kBehaviors) && Engagement_Active(human, behaviors);
-    bool laserOn = Shown(human, MakeKind(false, irView), Guns_HasLaser(human), engaging, behaviors);
-    bool lightOn = Shown(human, kLight, Guns_HasLight(human), engaging, behaviors);
+    const int mode = Engagement_EffectiveMode(human, behaviors.mode, engaging);
+    bool laserOn = Shown(human, MakeKind(false, irView), Guns_HasLaser(human), engaging, behaviors, mode);
+    bool lightOn = Shown(human, kLight, Guns_HasLight(human), engaging, behaviors, mode);
     bool wantedLight = Settings_On(kLight) && Units_On(human, kLight);
-    Lights_AutoStrobe(human, Guns_HasLight(human) && engaging && behaviors.onLight &&
-                                 behaviors.mode == kBehaviorStrobe && (wantedLight || !behaviors.onlyIfOn));
-    bool lightStrobing = engaging && behaviors.onLight && behaviors.mode == kBehaviorStrobe;
+    Lights_AutoStrobe(human, Guns_HasLight(human) && engaging && behaviors.onLight && IsStrobeMode(mode) &&
+                                 (wantedLight || !behaviors.onlyIfOn));
+    bool lightStrobing = engaging && behaviors.onLight && IsStrobeMode(mode);
     bool need = laserOn || lightOn;
     uint64_t state = (*night ? kWasNight : 0) | (*nvg ? kWasNvg : 0) | (laserOn ? kLaserOn : 0) |
                      (lightOn ? kLightOn : 0) | (lightStrobing ? kLightStrobing : 0);

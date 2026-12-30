@@ -68,6 +68,7 @@ constexpr Range kConeLengthRange{0.5f, 10.0f}; // m
 constexpr Range kConeStrengthRange{0.1f, 2.0f};
 constexpr Range kHoldRange{0.25f, 5.0f};    // s
 constexpr Range kStrobeRange{2.0f, 15.0f};  // Hz
+constexpr Range kRandomStrobeRange{4.0f, 30.0f}; // Hz, per cycle
 constexpr Range kSettleRange{0.0f, 2.0f};   // s
 constexpr Range kBlindRange{0.0f, 5.0f};    // s
 constexpr Range kPanicRange{0.0f, 100.0f};  // %
@@ -90,7 +91,7 @@ constexpr Range kGlanceWindowRange{0.05f, 2.0f};  // s
 // IR lasers show only in the NVG view, visible ones only outside it, the light in both.
 enum Kind { kVisibleLaser, kIrLaser, kLight, kBehaviors, kKindCount };
 
-enum BehaviorMode { kBehaviorStrobe, kBehaviorSteady, kBehaviorModeCount };
+enum BehaviorMode { kBehaviorAuto, kBehaviorSteady, kBehaviorStrobe, kBehaviorRandomStrobe, kBehaviorModeCount };
 
 extern const char* const kBehaviorModeNames[kBehaviorModeCount];
 
@@ -104,6 +105,8 @@ struct Behaviors {
     float aimSettleS = 0.3f;   // aim held this long
     float holdS = 1.5f;        // after the last shot or sighting
     float strobeHz = 6.0f;
+    float strobeRandomMinHz = 14.0f;
+    float strobeRandomMaxHz = 18.0f;
 };
 
 struct Settings {
@@ -124,7 +127,7 @@ struct Settings {
     float lightSideCm = 3.5f;
     LightStyle light;
     float blindS = 1.5f;     // seconds an enemy the light shines on stays stunned; 0 = off
-    float blindPanic = 60.0f; // % chance a blinded enemy with a gun fires wildly in a random direction instead of stunned
+    float blindPanic = 25.0f; // % chance a newly dazzled enemy with a ready gun fires wildly before being stunned
     int blindGlanceMax = 2;   // most targets dazzled by a glance (strobe in view, off the eyes) per 300 ms; 0 = no limit
     bool blindTeammates = false; // also blind the player's own troopers; off: enemies only, like the flashbang
     bool blindGoggles = true; // teammates wear goggles: they ignore glances and take half the time from an eye hit
@@ -149,6 +152,7 @@ struct Settings {
     Behaviors nvgBehaviors{true, false, kBehaviorSteady, false, true, 0.15f, 0.75f};          // with night vision
     bool behaviorsAtStart = false;
     bool behaviorsOn = true;       // per mission, not saved
+    bool debugLog = false;         // detailed mod event logs; off by default
 };
 
 extern Settings g_settings;
@@ -171,6 +175,7 @@ constexpr bool IsLight(Kind kind)
 void Settings_Save();
 void Settings_SaveSoon();         // debounced
 void Settings_SaveNow();          // flushes a pending SaveSoon
+void DebugLog(const char* fmt, ...); // writes to dk2ml.log only when Debug logging is enabled
 bool& Settings_On(Kind kind);     // global switch
 bool Settings_AtStart(Kind kind);
 Behaviors& Settings_Behaviors(bool nvgView);
@@ -211,6 +216,8 @@ void Blind_LogStatus(); // init: logs whether the server names resolved
 bool Engagement_Init(const DK2ML_API* api);
 bool Engagement_Active(void* human, const Behaviors& behaviors); // fired, or aimed at a seen enemy, within holdS
 bool Engagement_StrobeOn(void* human, float strobeHz); // the strobe's phase, offset per trooper
+bool Engagement_RandomStrobeOn(void* human, float minHz, float maxHz); // random strobe, varies per cycle
+int Engagement_EffectiveMode(void* human, int mode, bool engaging); // resolves Auto to Strobe or Random strobe
 void Engagement_Forget(void* human);
 void Engagement_MissionStart();
 

@@ -576,9 +576,15 @@ bool DrawBehaviors(const char* title, const char* id, Behaviors& b)
     imgui::Spacing();
     sprintf_s(label, "Keep the behavior after##%s", id);
     changed |= Slider(label, &b.holdS, kHoldRange, "%.2f s");
-    if (b.mode == kBehaviorStrobe) {
+    if (b.mode == kBehaviorStrobe || b.mode == kBehaviorAuto) {
         sprintf_s(label, "Strobe speed##%s", id);
         changed |= Slider(label, &b.strobeHz, kStrobeRange, "%.1f Hz");
+    }
+    if (b.mode == kBehaviorRandomStrobe || b.mode == kBehaviorAuto) {
+        sprintf_s(label, "Random strobe min Hz##%s", id);
+        changed |= Slider(label, &b.strobeRandomMinHz, kRandomStrobeRange, "%.1f Hz");
+        sprintf_s(label, "Random strobe max Hz##%s", id);
+        changed |= Slider(label, &b.strobeRandomMaxHz, kRandomStrobeRange, "%.1f Hz");
     }
     EndSection();
     return changed;

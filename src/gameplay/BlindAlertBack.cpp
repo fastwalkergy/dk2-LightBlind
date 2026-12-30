@@ -76,6 +76,6 @@ void Blind_AlertBack(void* server, void* trooper, void* enemy, const game::Vecto
     exposed.lastBackMs = now;
     const bool shouted = BlindRollChance(g_settings.blindBackShout) &&
                          Blind_PlayVoice(BlindVoicePool::BackShouts, exposed, now, id);
-    game::api->Log("blind: enemy %u alerted from behind by trooper %u%s", id, event.emitterId,
+    DebugLog("blind: enemy %u alerted from behind by trooper %u%s", id, event.emitterId,
                    shouted ? ", shouted" : "");
 }

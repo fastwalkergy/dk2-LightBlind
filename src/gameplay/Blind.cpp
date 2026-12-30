@@ -141,7 +141,7 @@ void Blind_LogStatus()
         return;
     }
     const float stackPct = std::clamp(g_settings.blindStackPct, 0.0f, 100.0f);
-    game::api->Log("blind: ready (Light blinds %.2f s; eye hit full, strobe light in view %.0f%% as a glance; steady light "
+    DebugLog("blind: ready (Light blinds %.2f s; eye hit full, strobe light in view %.0f%% as a glance; steady light "
                    "dazzles once per exposure, strobe keeps re-dazzling%s; back alert %s; teammates %s%s; extra light "
                    "+%.0f%%)",
                    g_settings.blindS, GlanceFactor() * 100.0f,
@@ -235,7 +235,9 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
             return true;
         }
         float lateral2 = toEye.x * toEye.x + toEye.y * toEye.y + toEye.z * toEye.z - along * along;
-        const bool eyeHit = lateral2 <= eyeRadiusM * eyeRadiusM;
+        // Direct eye hit: the eye is inside the light cone (or the beam axis passes within the small tolerance).
+        const bool eyeInCone = along / distance >= halfWidthCos;
+        const bool eyeHit = eyeInCone || lateral2 <= eyeRadiusM * eyeRadiusM;
         if (!LooksAtLight(enemy, from.x - eye.x, from.z - eye.z, faceCos)) {
             if (isEnemy && g_settings.blindBackAlert) {
                 Blind_AlertBack(server, human, enemy, from, direction, halfWidthCos, range, eyeHit, now);
@@ -312,7 +314,7 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
         if (!serverHuman) {
             return true;
         }
-        // Panic fire is off for now: PanicFire() lives in BlindPanic.cpp, but isn't called (and has no menu setting).
+        // Panic fire is disabled: the PDB-only prototype lives in BlindPanic.cpp but is not wired in.
         const bool shouted = newExposure && BlindRollChance(g_settings.blindShout) &&
                              Blind_PlayVoice(BlindVoicePool::Cries, exposed, now, id);
         BlindGame::CmdStun(serverHuman, boostedMs);
@@ -327,13 +329,13 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
             ++g_glanceUsed;
         }
         if (stackApply && (now < exposed.lastStackLogMs || now - exposed.lastStackLogMs > exposureGapMs)) {
-            game::api->Log("blind: %u hit by %d lights, stunned %.2f s (x%.2f)", id, activeLights,
+            DebugLog("blind: %u hit by %d lights, stunned %.2f s (x%.2f)", id, activeLights,
                            boostedMs / 1000.0f, stackMul);
             exposed.lastStackLogMs = now;
         }
         // One line per new exposure: strobe refreshes would otherwise log repeatedly for the same target.
         if (newExposure) {
-            game::api->Log("blind: trooper %u stunned %s %u for %.2f s (%.1f m, %s; eye offset %.2f m, %s%s%s; %d lights x%.2f)",
+            DebugLog("blind: trooper %u stunned %s %u for %.2f s (%.1f m, %s; eye offset %.2f m, %s%s%s; %d lights x%.2f)",
                            trooperId, isEnemy ? "enemy" : "teammate", id,
                            boostedMs / 1000.0f, distance, strobing ? "strobe" : "steady",
                            std::sqrt(std::max(lateral2, 0.0f)), glance ? "glance" : "eye",

@@ -10,8 +10,6 @@
 #include "dk2ml.hpp"
 #include "game/Game.h"
 
-struct FirearmShoot; // defined in BlindPanic.cpp
-
 class BlindGame {
   public:
     // What a flashbang's stun does: Human_Server::CmdStun(ms), the server and its entity table.
@@ -24,9 +22,18 @@ class BlindGame {
     // Panic fire: Firearm::Fire, the call AI::Human_TryShootingFirearm makes to loose one round (from = eye
     // position, to = unit aim direction, targetDist = 2D range, targetRadius = target size), and the server-side gun
     // it fires: Human_Server::m_pEquippedItem -> Equipment (m_pTemplate, m_state, m_quantity: rounds in the gun).
+    // The sFirearmShoot layout and equipment state values are resolved from the PDB as well (no hardcoded offsets).
     static inline dk2ml::Fn<bool(void*, const game::Vector3& from, const game::Vector3& to, float targetDist,
-                                  float targetRadius, const FirearmShoot& shoot)>
+                                  float targetRadius, const void* shoot)>
         FirearmFire{"?Fire@Firearm@@QEAA_NAEBVVector3@@0MMAEBUsFirearmShoot@@@Z", dk2ml::Optional};
+    static inline dk2ml::TypeSize FirearmShootSize{"sFirearmShoot", dk2ml::Optional};
+    static inline dk2ml::Field<float> FirearmShoot_targetDist{"sFirearmShoot", "targetDist", dk2ml::Optional};
+    static inline dk2ml::Field<float> FirearmShoot_targetRadius{"sFirearmShoot", "targetRadius", dk2ml::Optional};
+    static inline dk2ml::Field<float> FirearmShoot_critChanceMul{"sFirearmShoot", "critChanceMul", dk2ml::Optional};
+    static inline dk2ml::Field<float> FirearmShoot_suppressionScale{"sFirearmShoot", "suppressionScale",
+                                                                    dk2ml::Optional};
+    static inline dk2ml::Enum EquipmentState_Guarded{"eEquipmentState", "FIREARM_STATE_GUARDED", dk2ml::Optional};
+    static inline dk2ml::Enum EquipmentState_Readied{"eEquipmentState", "FIREARM_STATE_READIED", dk2ml::Optional};
     static inline dk2ml::Field<void*> Human_m_pEquippedItem{"Human_Server", "m_pEquippedItem", dk2ml::Optional};
     static inline dk2ml::Field<void*> Equipment_m_pTemplate{"Equipment", "m_pTemplate", dk2ml::Optional};
     static inline dk2ml::Field<int> Equipment_m_state{"Equipment", "m_state", dk2ml::Optional};
@@ -72,8 +79,12 @@ class BlindGame {
     static bool CanStun() { return CmdStun && g_pGameServer && GetEntityHuman; }
     static bool CanPanicFire()
     {
-        return FirearmFire && Human_m_pEquippedItem.Resolved() && Equipment_m_pTemplate.Resolved() &&
-               Equipment_m_state.Resolved() && Equipment_m_quantity.Resolved();
+        return FirearmFire && FirearmShootSize.Resolved() && FirearmShoot_targetDist.Resolved() &&
+               FirearmShoot_targetRadius.Resolved() && FirearmShoot_critChanceMul.Resolved() &&
+               FirearmShoot_suppressionScale.Resolved() && EquipmentState_Guarded.Resolved() &&
+               EquipmentState_Readied.Resolved() && Human_m_pEquippedItem.Resolved() &&
+               Equipment_m_pTemplate.Resolved() && Equipment_m_state.Resolved() &&
+               Equipment_m_quantity.Resolved();
     }
     static bool CanAlertBack() { return BrainAddEvent && Human_m_pBrain.Resolved(); }
     static bool CanSurrender()

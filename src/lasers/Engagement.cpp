@@ -1,8 +1,10 @@
 // Which troopers are engaging. The client has no target: a trooper engages on each shot (EV_HUMAN_FIREARM_SHOT) and,
 // optionally, after aiming at an enemy it sees for aimSettleS; it stays engaged for holdS. Client game time: a pause
 // freezes the strobe.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <random>
 #include <unordered_map>
 
 #include "Lasers.h"
@@ -23,8 +25,38 @@ struct Aim {
     int checkedMs;
 };
 
+// Random strobe prototype: one period per cycle, selected deterministically from the trooper id and cycle number.
+struct RandomStrobe {
+    int cycleStartMs = -1000000;
+    uint32_t periodMs = 0;
+    uint32_t cycle = 0;
+};
+
 std::unordered_map<void*, int> g_lastEngaged; // by Human_Client, game time
 std::unordered_map<void*, Aim> g_aims; // by Human_Client
+std::unordered_map<void*, RandomStrobe> g_randomStrobes; // by Human_Client (random strobe)
+std::unordered_map<void*, int> g_autoModes; // by Human_Client: Auto's chosen mode for this mission
+std::mt19937 g_autoRng{std::random_device{}()};
+
+uint32_t Hash32(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+uint32_t RandomStrobePeriodMs(void* human, uint32_t cycle, float minHz, float maxHz)
+{
+    const uint32_t id = game::Entity_Common_m_id(human);
+    const uint32_t h = Hash32(id * 2654435761u ^ Hash32(cycle + 1));
+    const float t = static_cast<float>(h & 0xFFFFu) / 65535.0f;
+    const float hz = minHz + (maxHz - minHz) * t;
+    const uint32_t period = static_cast<uint32_t>(1000.0f / hz);
+    return period < 2 ? 2 : period;
+}
 
 bool Now(int* now)
 {
@@ -169,14 +201,73 @@ bool Engagement_StrobeOn(void* human, float strobeHz)
     return phase < period / 2;
 }
 
+// Random strobe: varies the period each cycle between minHz and maxHz, 50% duty cycle.
+bool Engagement_RandomStrobeOn(void* human, float minHz, float maxHz)
+{
+    int now = 0;
+    if (!Now(&now)) {
+        return true;
+    }
+    minHz = std::max(minHz, 1.0f);
+    maxHz = std::max(maxHz, minHz);
+    if (maxHz > 30.0f) {
+        maxHz = 30.0f;
+        minHz = std::min(minHz, maxHz);
+    }
+    RandomStrobe& state = g_randomStrobes[human];
+    if (state.periodMs == 0 || now < state.cycleStartMs) {
+        state.cycleStartMs = now;
+        state.cycle = 0;
+        state.periodMs = RandomStrobePeriodMs(human, state.cycle, minHz, maxHz);
+    } else if (now - state.cycleStartMs >= static_cast<int>(state.periodMs)) {
+        if (now - state.cycleStartMs > 5000) {
+            // A long pause or replay jump: start a fresh cycle instead of replaying every missed phase.
+            state.cycleStartMs = now;
+            state.cycle = 0;
+        } else {
+            while (now - state.cycleStartMs >= static_cast<int>(state.periodMs)) {
+                state.cycleStartMs += static_cast<int>(state.periodMs);
+                ++state.cycle;
+            }
+        }
+        state.periodMs = RandomStrobePeriodMs(human, state.cycle, minHz, maxHz);
+    }
+    const uint32_t phase = static_cast<uint32_t>(now - state.cycleStartMs);
+    return phase < state.periodMs / 2;
+}
+
+// Auto picks Strobe or Random strobe per engagement; the choice is re-rolled when the engagement ends.
+int Engagement_EffectiveMode(void* human, int mode, bool engaging)
+{
+    if (mode != kBehaviorAuto) {
+        g_autoModes.erase(human);
+        return mode;
+    }
+    if (!engaging) {
+        g_autoModes.erase(human);
+        return kBehaviorStrobe;
+    }
+    auto found = g_autoModes.find(human);
+    if (found != g_autoModes.end()) {
+        return found->second;
+    }
+    const int chosen = (g_autoRng() & 1u) ? kBehaviorRandomStrobe : kBehaviorStrobe;
+    g_autoModes[human] = chosen;
+    return chosen;
+}
+
 void Engagement_Forget(void* human)
 {
     g_lastEngaged.erase(human);
     g_aims.erase(human);
+    g_randomStrobes.erase(human);
+    g_autoModes.erase(human);
 }
 
 void Engagement_MissionStart()
 {
     g_lastEngaged.clear();
     g_aims.clear();
+    g_randomStrobes.clear();
+    g_autoModes.clear();
 }

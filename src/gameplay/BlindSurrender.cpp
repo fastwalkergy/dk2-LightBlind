@@ -30,7 +30,7 @@ bool SurrenderTarget(void* serverHuman, void* clientHuman, uint32_t id, bool arr
     // Mirror the client flag at once so the surrender animation/state applies this frame; the game syncs the same
     // value from the server anyway.
     game::Human_Client_m_isSurrendered(clientHuman) = true;
-    game::api->Log("blind: %s %u surrendered%s", arrestTarget ? "arrest target" : "enemy", id,
+    DebugLog("blind: %s %u surrendered%s", arrestTarget ? "arrest target" : "enemy", id,
                    held ? " (held, hostage behavior)" : "");
     return true;
 }

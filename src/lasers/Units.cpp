@@ -148,7 +148,7 @@ void SaveReplay(DK2ML_ReplayWriter* out, void*)
         w.Put<uint8_t>(change.on ? 1 : 0);
     }
     if (w.Ok()) {
-        game::api->Log("replay: saving %zu per-trooper switch changes", g_recording.changes.size());
+        DebugLog("replay: saving %zu per-trooper switch changes", g_recording.changes.size());
     }
 }
 
@@ -199,13 +199,13 @@ void LoadReplay(const void* data, size_t size, void*)
     dk2ml::ByteReader in{data, size};
     Recording recording;
     if (!data || !ReadRecording(in, &recording)) {
-        game::api->Log("replay: no per-trooper switches in this replay, troopers start from the start settings");
+        DebugLog("replay: no per-trooper switches in this replay, troopers start from the start settings");
         return;
     }
 
     g_replay = std::move(recording);
     g_haveReplay = true;
-    game::api->Log("replay: %zu per-trooper switch changes", g_replay.changes.size());
+    DebugLog("replay: %zu per-trooper switch changes", g_replay.changes.size());
 }
 
 // The game's status-key filter. In a replay, any live trooper.

@@ -4,6 +4,8 @@
 
 Door Kickers 2 模组：**era's Lights and Lasers** 的 Light Blind 改版——在保留原版激光、战术灯和交战行为的基础上，让战术灯真正能够致盲敌人。
 
+> **需要 Door Kickers 2 Modloader（dk2ml）**：<https://github.com/gabrweu/doorkickers-modloader/releases>。未安装 Modloader 时本模组不会加载；启用后必须完全退出游戏并重新启动。
+
 ### 汉化
 
 可以订阅 [Translation Framework（dk2_i18n）](https://steamcommunity.com/sharedfiles/filedetails/?id=3864897450) 模组。
@@ -46,6 +48,8 @@ Door Kickers 2 模组：**era's Lights and Lasers** 的 Light Blind 改版——
 ## English
 
 A Light Blind edition based on **era's Lights and Lasers** for Door Kickers 2: keeps all the original visible/IR lasers, tactical lights and Engagement behavior, and makes tactical lights actually blind enemies.
+
+> **Requires the Door Kickers 2 Modloader (dk2ml)**: <https://github.com/gabrweu/doorkickers-modloader/releases>. The mod will not load without it; after enabling, quit the game completely and restart.
 
 ### Localization
 

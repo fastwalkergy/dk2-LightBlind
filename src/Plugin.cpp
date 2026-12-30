@@ -3,7 +3,9 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstddef>
+#include <cstdio>
 #include <cwchar>
 #include <string>
 
@@ -25,7 +27,7 @@ const ColorPreset kColorPresets[kColorPresetCount] = {
 
 Settings g_settings;
 
-const char* const kBehaviorModeNames[kBehaviorModeCount] = {"Strobe", "Steady on"};
+const char* const kBehaviorModeNames[kBehaviorModeCount] = {"Auto", "Steady on", "Strobe", "Random strobe"};
 
 namespace {
 
@@ -174,6 +176,19 @@ void LoadBehaviors(const std::wstring& prefix, Behaviors& b)
     b.aimSettleS = ReadFloat((prefix + L"EngageSettleS").c_str(), b.aimSettleS, kSettleRange);
     b.holdS = ReadFloat((prefix + L"EngageHoldS").c_str(), b.holdS, kHoldRange);
     b.strobeHz = ReadFloat((prefix + L"StrobeHz").c_str(), b.strobeHz, kStrobeRange);
+    const int randomVersion = ReadInt((prefix + L"StrobeRandomVersion").c_str(), 0);
+    b.strobeRandomMinHz =
+        ReadFloat((prefix + L"StrobeRandomMinHz").c_str(), b.strobeRandomMinHz, kRandomStrobeRange);
+    b.strobeRandomMaxHz =
+        ReadFloat((prefix + L"StrobeRandomMaxHz").c_str(), b.strobeRandomMaxHz, kRandomStrobeRange);
+    // Migrate the old 16-20 Hz random-strobe default to the slightly slower 14-18 Hz default once.
+    if (randomVersion < 2 && b.strobeRandomMinHz == 16.0f && b.strobeRandomMaxHz == 20.0f) {
+        b.strobeRandomMinHz = 14.0f;
+        b.strobeRandomMaxHz = 18.0f;
+    }
+    if (b.strobeRandomMinHz > b.strobeRandomMaxHz) {
+        std::swap(b.strobeRandomMinHz, b.strobeRandomMaxHz);
+    }
 }
 
 void SaveBehaviors(SectionWriter& out, const std::wstring& prefix, const Behaviors& b)
@@ -186,6 +201,9 @@ void SaveBehaviors(SectionWriter& out, const std::wstring& prefix, const Behavio
     out.Float(prefix + L"EngageSettleS", b.aimSettleS);
     out.Float(prefix + L"EngageHoldS", b.holdS);
     out.Float(prefix + L"StrobeHz", b.strobeHz);
+    out.Int(prefix + L"StrobeRandomVersion", 2);
+    out.Float(prefix + L"StrobeRandomMinHz", b.strobeRandomMinHz);
+    out.Float(prefix + L"StrobeRandomMaxHz", b.strobeRandomMaxHz);
 }
 
 // Per-trooper mode keeps the global switches on; Units holds the start states.
@@ -217,7 +235,7 @@ void LoadSettings()
             for (const wchar_t* source : sources) {
                 if (source[0] && GetFileAttributesW(source) != INVALID_FILE_ATTRIBUTES &&
                     CopyFileW(source, g_settingsFile.c_str(), FALSE)) {
-                    g_api->Log("settings: started from a copy of %ls", source);
+                    DebugLog("settings: started from a copy of %ls", source);
                     break;
                 }
             }
@@ -265,6 +283,7 @@ void LoadSettings()
         LoadBehaviors(L"visible", s.visibleBehaviors);
         LoadBehaviors(L"nvg", s.nvgBehaviors);
         s.behaviorsAtStart = ReadInt(L"behaviorsAtStart", s.behaviorsAtStart) != 0;
+        s.debugLog = ReadInt(L"debugLog", s.debugLog) != 0;
         Guns_Load(g_settingsFile);
     }
     ResetMissionState();
@@ -297,7 +316,7 @@ void ImportSettings(const std::wstring& source, const char* description)
     }
     LoadSettings();
     Settings_Save(); // also writes the keys the legacy file doesn't have
-    g_api->Log("settings: copied %s into %ls", description, g_settingsFile.c_str());
+    DebugLog("settings: copied %s into %ls", description, g_settingsFile.c_str());
 }
 
 void OnImportPreviousLightBlind(const DK2ML_Option*, void*)
@@ -398,7 +417,8 @@ void AddBehaviorOptions(const char* header, Behaviors& b)
     AddOption(DK2ML_OPTION_BOOL, "Behavior on lights", "Troopers strobe their light, or keep it on, while engaging",
               &b.onLight);
     DK2ML_Option mode = {sizeof(DK2ML_Option), DK2ML_OPTION_CHOICE, "Behavior mode",
-                         "Strobe: blinks while engaging. Steady on: stays on while engaging, then back to its switch",
+                         "Auto: picks Strobe or Random strobe each time a trooper engages. Steady on: stays on while "
+                         "engaging. Strobe: fixed-rate blink. Random strobe: varies the blink rate each cycle",
                          &b.mode};
     mode.choices = kBehaviorModeNames;
     mode.choiceCount = kBehaviorModeCount;
@@ -417,6 +437,12 @@ void AddBehaviorOptions(const char* header, Behaviors& b)
               &b.holdS, kHoldRange.min, kHoldRange.max, "%.2f s");
     AddOption(DK2ML_OPTION_FLOAT, "Strobe speed", "Blinks per second in Strobe mode", &b.strobeHz, kStrobeRange.min,
               kStrobeRange.max, "%.1f Hz");
+    AddOption(DK2ML_OPTION_FLOAT, "Random strobe min speed",
+              "Minimum blink rate in Random strobe mode", &b.strobeRandomMinHz, kRandomStrobeRange.min,
+              kRandomStrobeRange.max, "%.1f Hz");
+    AddOption(DK2ML_OPTION_FLOAT, "Random strobe max speed",
+              "Maximum blink rate in Random strobe mode", &b.strobeRandomMaxHz, kRandomStrobeRange.min,
+              kRandomStrobeRange.max, "%.1f Hz");
 }
 
 void AddOptions()
@@ -475,22 +501,45 @@ void AddOptions()
               "Moves the light sideways: right is positive, left negative. For guns without their own light position",
               &g_settings.lightSideCm, kSideRange.min, kSideRange.max, "%.1f cm");
     AddLightStyleOptions("Light style", g_settings.light);
+
+    // Original era's Lights and Lasers settings end here; Light Blind additions are grouped below.
+    AddHeader("Engagement behavior");
+    AddOption(
+        DK2ML_OPTION_BOOL, "Engagement behavior on at mission start",
+        "Troopers start with the engagement behavior on. Off: turn it on per trooper in the right-click menu (with "
+        "Per-trooper lasers and lights)",
+        &g_settings.behaviorsAtStart);
+    AddBehaviorOptions("Engagement behavior without night vision", g_settings.visibleBehaviors);
+    AddBehaviorOptions("Engagement behavior with night vision", g_settings.nvgBehaviors);
+
+    AddHeader("Light blinding");
     AddOption(DK2ML_OPTION_FLOAT, "Light blinds",
               "How long an enemy stays stunned when the beam runs across its eyes and it looks into the light (the "
               "state a flashbang puts enemies in); 0 = off. Walls block it and a turned back doesn't count. A steady "
               "light dazzles once per exposure; the Engagement behavior's Strobe keeps re-dazzling. Strobe light in "
               "view without the beam on the eyes (a glance) gives the share set below",
               &g_settings.blindS, kBlindRange.min, kBlindRange.max, "%.2f s");
+    AddOption(DK2ML_OPTION_FLOAT, "Glance blind time",
+              "A glance (strobe in view, beam off the eyes) lasts this percent of a direct eye hit's blind",
+              &g_settings.blindGlancePct, kGlancePctRange.min, kGlancePctRange.max, "%.0f %%");
     AddOption(DK2ML_OPTION_INT, "Glance targets per flash",
               "How many humans at most a strobe light seen in view (a glance: light in the cone, beam not on the "
               "eyes) dazzles at once, per the glance window below; 0 = no limit. Direct eye hits are not limited",
               &g_settings.blindGlanceMax, kGlanceMaxRange.min, kGlanceMaxRange.max, "%.0f");
+    AddOption(DK2ML_OPTION_FLOAT, "Extra blind per extra light %",
+              "Percent extra blind time for each additional trooper light actually dazzling the same target; 0 = off, "
+              "total capped at 3x; only lights covering the target count",
+              &g_settings.blindStackPct, kBlindStackRange.min, kBlindStackRange.max, "%.0f %%");
+
+    AddHeader("Light blinding - teammates");
     AddOption(DK2ML_OPTION_BOOL, "Light blinds teammates",
               "Also dazzle the player's own troopers; off: the light only blinds enemies, like the flashbang "
               "(friendly fire off)", &g_settings.blindTeammates);
     AddOption(DK2ML_OPTION_BOOL, "Teammates wear goggles",
               "When teammates are blinded: they wear eye protection, ignore glances and take half the time from a "
               "direct eye hit; off: teammates are dazzled exactly like enemies", &g_settings.blindGoggles);
+
+    AddHeader("Light blinding - reactions");
     AddOption(DK2ML_OPTION_BOOL, "Alert enemies lit from behind",
               "A light that covers an enemy's turned back alerts it: it turns and investigates the light; off: only a "
               "face hit dazzles it", &g_settings.blindBackAlert);
@@ -506,41 +555,39 @@ void AddOptions()
               "Percent chance that a regular enemy dazzled on a new exposure gives up at once and becomes arrestable; "
               "0 = off. Arrest targets (HVT) always surrender when dazzled, regardless of this setting",
               &g_settings.blindAiSurrenderPct, kAiSurrenderRange.min, kAiSurrenderRange.max, "%.0f %%");
-    AddOption(DK2ML_OPTION_FLOAT, "Extra blind per extra light %",
-              "Percent extra blind time for each additional trooper light actually dazzling the same target; 0 = off, "
-              "total capped at 3x; only lights covering the target count",
-              &g_settings.blindStackPct, kBlindStackRange.min, kBlindStackRange.max, "%.0f %%");
-    AddOption(DK2ML_OPTION_FLOAT, "Glance blind time",
-              "A glance (strobe in view, beam off the eyes) lasts this percent of a direct eye hit's blind",
-              &g_settings.blindGlancePct, kGlancePctRange.min, kGlancePctRange.max, "%.0f %%");
+
+    AddHeader("Light blinding - advanced");
+    AddOption(DK2ML_OPTION_FLOAT, "Glance budget window",
+              "Glance targets per flash counts per this many seconds (a new window starts when it ends)",
+              &g_settings.blindGlanceWindowS, kGlanceWindowRange.min, kGlanceWindowRange.max, "%.2f s");
     AddOption(DK2ML_OPTION_FLOAT, "Eye hit radius",
-              "The beam has to pass within this of the eye point to count as an eye hit; wider also makes glancing "
-              "impossible closer to the eyes", &g_settings.blindEyeRadiusM, kEyeRadiusRange.min, kEyeRadiusRange.max,
-              "%.2f m");
+              "Extra tolerance around the beam axis: if the eye point is within this distance of the beam, it also "
+              "counts as a direct eye hit; usually leave at 0.3 m", &g_settings.blindEyeRadiusM,
+              kEyeRadiusRange.min, kEyeRadiusRange.max, "%.2f m");
     AddOption(DK2ML_OPTION_FLOAT, "Facing cone",
-              "The human must look within this angle of the light to be blinded; a turned back isn't", &g_settings.blindFaceConeDeg,
-              kFaceConeRange.min, kFaceConeRange.max, "%.0f deg");
+              "The human must look within this angle of the light to be blinded; a turned back isn't",
+              &g_settings.blindFaceConeDeg, kFaceConeRange.min, kFaceConeRange.max, "%.0f deg");
     AddOption(DK2ML_OPTION_FLOAT, "Steady light settles after",
-              "A steady light on a face this long is one exposure: it dazzles once, then the human has adapted", &g_settings.blindSteadyGapS,
-              kSteadyGapRange.min, kSteadyGapRange.max, "%.2f s");
+              "A steady light on a face this long is one exposure: it dazzles once, then the human has adapted",
+              &g_settings.blindSteadyGapS, kSteadyGapRange.min, kSteadyGapRange.max, "%.2f s");
     AddOption(DK2ML_OPTION_FLOAT, "Full blind within",
               "Distance from the light where the blind is full strength; it shortens with distance beyond this",
               &g_settings.blindFalloffNearM, kFalloffNearRange.min, kFalloffNearRange.max, "%.1f m");
     AddOption(DK2ML_OPTION_FLOAT, "Blind left at range edge",
               "Percent of the blind left at the light's range edge (distance falloff); 100 = no falloff",
               &g_settings.blindFalloffFarPct, kFalloffFarRange.min, kFalloffFarRange.max, "%.0f %%");
+    AddOption(DK2ML_OPTION_FLOAT, "Strobe re-dazzle interval",
+              "Minimum time between two re-dazzles of the same human by a strobing light", &g_settings.blindMinIntervalS,
+              kMinIntervalRange.min, kMinIntervalRange.max, "%.2f s");
     AddOption(DK2ML_OPTION_FLOAT, "Eye height fallback",
               "Eye height above the feet, used when the game's eye position can't be read", &g_settings.blindEyeHeightM,
               kEyeHeightRange.min, kEyeHeightRange.max, "%.2f m");
     AddOption(DK2ML_OPTION_FLOAT, "Glance body height",
-              "Height above the feet of the body point the light cone has to cover for a glance", &g_settings.blindBodyHeightM,
-              kBodyHeightRange.min, kBodyHeightRange.max, "%.2f m");
-    AddOption(DK2ML_OPTION_FLOAT, "Strobe re-dazzle interval",
-              "Minimum time between two re-dazzles of the same human by a strobing light", &g_settings.blindMinIntervalS,
-              kMinIntervalRange.min, kMinIntervalRange.max, "%.2f s");
-    AddOption(DK2ML_OPTION_FLOAT, "Glance budget window",
-              "Glance targets per flash counts per this many seconds (a new window starts when it ends)",
-              &g_settings.blindGlanceWindowS, kGlanceWindowRange.min, kGlanceWindowRange.max, "%.2f s");
+              "Internal geometry tolerance: height above the feet of the body point the light cone has to cover for "
+              "a glance; normally leave at 1.0 m", &g_settings.blindBodyHeightM, kBodyHeightRange.min,
+              kBodyHeightRange.max, "%.2f m");
+
+    AddHeader("Settings import");
     AddButton("Copy previous Light Blind settings",
               "Copies the previous Light Blind version's settings.ini (dk2ml\\dk2_visible_lasers\\light_blind\\settings.ini) "
               "into this version's settings file (dk2ml\\dk2_lightblind\\settings.ini) and reloads it",
@@ -550,14 +597,11 @@ void AddOptions()
               "this version's settings file (dk2ml\\dk2_lightblind\\settings.ini) and reloads it",
               OnImportOriginal);
 
-    AddHeader("Engagement behavior");
-    AddOption(
-        DK2ML_OPTION_BOOL, "Engagement behavior on at mission start",
-        "Troopers start with the engagement behavior on. Off: turn it on per trooper in the right-click menu (with "
-        "Per-trooper lasers and lights)",
-        &g_settings.behaviorsAtStart);
-    AddBehaviorOptions("Engagement behavior without night vision", g_settings.visibleBehaviors);
-    AddBehaviorOptions("Engagement behavior with night vision", g_settings.nvgBehaviors);
+    AddHeader("Debug");
+    AddOption(DK2ML_OPTION_BOOL, "Debug logging",
+              "Write detailed Light Blind event logs to dk2ml.log (light hits, shouts, surrenders, replay saves). Off "
+              "by default; errors and warnings are always logged",
+              &g_settings.debugLog);
 }
 
 // --- hotkeys ---
@@ -642,6 +686,20 @@ void OnMapLoaded(const DK2ML_Event*, void*)
 
 } // namespace
 
+void DebugLog(const char* fmt, ...)
+{
+    if (!g_settings.debugLog || !g_api) {
+        return;
+    }
+    char buffer[1024];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buffer, sizeof(buffer), fmt, args);
+    va_end(args);
+    buffer[sizeof(buffer) - 1] = '\0';
+    g_api->Log("%s", buffer);
+}
+
 void Settings_Save()
 {
     if (g_settingsFile.empty()) {
@@ -691,6 +749,7 @@ void Settings_Save()
     SaveBehaviors(out, L"visible", s.visibleBehaviors);
     SaveBehaviors(out, L"nvg", s.nvgBehaviors);
     out.Int(L"behaviorsAtStart", s.behaviorsAtStart);
+    out.Int(L"debugLog", s.debugLog);
     out.text += L'\0';
     WritePrivateProfileSectionW(kSection, out.text.c_str(), g_settingsFile.c_str());
     Guns_Save(g_settingsFile);
@@ -804,7 +863,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         return 3;
     }
     if (!Units_AddReplayData(api)) {
-        api->Log("per-trooper switches aren't kept in replays; they start from the start settings");
+        DebugLog("per-trooper switches aren't kept in replays; they start from the start settings");
     }
     if (!UnitButton_Init(api)) {
         api->Log("per-trooper buttons need Modloader plugin API 4 (see above); the toggle key still works");
@@ -815,7 +874,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
 
     AddOptions();
     MenuButton_Register(api);
-    api->Log("ready (%s, built %s; settings: %ls)", PLUGIN_VERSION, PLUGIN_BUILD_TIME,
+    DebugLog("ready (%s, built %s; settings: %ls)", PLUGIN_VERSION, PLUGIN_BUILD_TIME,
              g_settingsFile.empty() ? L"none" : g_settingsFile.c_str());
     return 0;
 }
