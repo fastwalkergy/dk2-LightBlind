@@ -14,3 +14,6 @@ class SurrenderHold {
 };
 
 extern SurrenderHold g_surrenderHold;
+
+// Looks up a behavior definition by name in AI::g_behaviors. Requires BlindGame::CanSwitchBehavior().
+void* Blind_FindBehavior(const char* wanted);

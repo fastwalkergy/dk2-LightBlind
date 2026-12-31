@@ -71,11 +71,14 @@ constexpr Range kHoldRange{0.25f, 5.0f};    // s
 constexpr Range kStrobeRange{2.0f, 15.0f};  // Hz
 constexpr Range kRandomStrobeRange{4.0f, 30.0f}; // Hz, per cycle
 constexpr Range kSettleRange{0.0f, 2.0f};   // s
+constexpr Range kDefendRadiusRange{4.0f, 30.0f}; // m, enemy gunfire trigger radius
 constexpr Range kBlindRange{0.0f, 5.0f};    // s
 constexpr Range kPanicRange{0.0f, 100.0f};  // %
 constexpr Range kGlanceMaxRange{0.0f, 8.0f}; // targets per glance window; 0 = no limit
 constexpr Range kShoutRange{0.0f, 100.0f};  // %
 constexpr Range kAiSurrenderRange{0.0f, 100.0f}; // %
+constexpr Range kRetreatPctRange{0.0f, 100.0f};  // %
+constexpr Range kRetreatRange{0.5f, 10.0f};      // s
 constexpr Range kBlindStackRange{0.0f, 100.0f};  // % extra per extra light
 constexpr Range kGlancePctRange{0.0f, 100.0f};   // % of the eye-hit time
 constexpr Range kEyeRadiusRange{0.05f, 1.0f};    // m
@@ -108,6 +111,8 @@ struct Behaviors {
     float strobeHz = 6.0f;
     float strobeRandomMinHz = 14.0f;
     float strobeRandomMaxHz = 18.0f;
+    bool defendOnNearbyFire = true; // also start when an enemy fires nearby
+    float defendRadiusM = 12.0f;    // m
 };
 
 struct Settings {
@@ -139,6 +144,8 @@ struct Settings {
     float blindShout = 25.0f; // % chance a newly dazzled human plays a shout
     float blindBackShout = 45.0f; // % chance an enemy newly alerted by its lit back plays a shout
     float blindAiSurrenderPct = 2.0f; // % chance a regular enemy blinded on a new exposure surrenders (HVT always does)
+    float blindRetreatPct = 20.0f;    // % chance a regular enemy blinded on a new exposure briefly flees
+    float blindRetreatS = 2.0f;       // s fleeing after the stun ends
     float blindStackPct = 50.0f;     // % extra blind time per extra light on the same target; 0 = off, total capped at 3x
     float blindGlancePct = 50.0f;    // glance (strobe in view, beam off the eyes) time, % of an eye hit's blind
     float blindEyeRadiusM = 0.3f;    // the beam passes within this of the eye point = eye hit
@@ -220,6 +227,7 @@ void Blind_Forget(void* human); // entity deleted: drop its exposure timestamps
 void Blind_MissionStart();
 bool Blind_SurrenderInit(const DK2ML_API* api); // hooks Human_Server::Die to clear surrender on death
 void Blind_SoundTick(); // per frame: stops a voice emitter once its speaker dies
+void Blind_RetreatFrame(); // per frame: restores enemies whose temporary flee has ended
 void Blind_LogStatus(); // init: logs whether the server names resolved
 
 // --- lasers/Engagement.cpp ---

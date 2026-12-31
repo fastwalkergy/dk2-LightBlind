@@ -19,6 +19,7 @@ add_library(${PROJECT_NAME} SHARED
     src/gameplay/Blind.cpp
     src/gameplay/BlindAlertBack.cpp
     src/gameplay/BlindPanic.cpp
+    src/gameplay/BlindRetreat.cpp
     src/gameplay/BlindSurrender.cpp
     src/gameplay/BlindSurrenderHold.cpp
     src/gameplay/BlindVoice.cpp

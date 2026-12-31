@@ -127,6 +127,27 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 被压制的目标在本次曝光内保持压制；频闪刷新不会重新随机切换。
 - 之前敌人“全部杵着”的原因是所有命中都无条件调用 `CmdStun + CmdPinned`，而直射判定原本覆盖整个完整光锥，导致几乎所有目标都进入长眩晕 + 压制。
 
+## 附近交火防御触发
+
+- 复用 `Engagement.cpp` 现有的 `Human_Client_Net_ReceiveEvent` hook，只额外记录 `HUMAN_BADGUY` 的 `EV_HUMAN_FIREARM_SHOT`。
+- 用固定 8 条数组保存 `shooterId`、开火者指针、开火者位置 `origin`、水平瞄准方向 `aim` 和客户端时间 `time`；同一敌人连发只更新已有槽位，数组满时替换最旧记录；不分配内存、不在事件回调中遍历人类。
+- `Engagement_Active` 中检查近期记录：`now - shot.time <= 250ms`，目标在队员 `defendRadiusM`（默认 12m，范围 4~30m）内、位于敌人开火方向 90° 全角范围内（`aim` 未知时不限制），并且 `GameCommon::HasLineOfSight` 从队员眼位到敌人位置无墙阻挡（`fovDeg=360`，仅检查遮挡）时，才更新该队员的 `g_lastEngaged`，之后仍由 `holdS` 决定保持时间。
+- LOS 检查按队员用固定数组节流，最多每 50ms 一次；只对最近的候选开火记录做一次 LOS，避免机枪连发时每帧大量射线检测；开火者指针通过 `GameCommon::m_entityPool` 校验存活后才用于 LOS。
+- 未开启 `defendOnNearbyFire`、没有近期记录或记录已过期时走常数级快速路径；不遍历全部人类。
+- 该触发与 `Auto` / `Steady on` / `Strobe` / `Random strobe` 以及两个夜视视图的行为配置共用；`onlyIfOn` 语义不变。
+
+## 致盲后退避
+
+- 普通敌人（`HUMAN_BADGUY`）每次 `newExposure` 且未被投降/逮捕、不是 HVT 时，按 `blindRetreatPct`（默认 20%）掷一次概率；已经在退避中的目标再次被命中只延长 `untilMs`，不重复切换行为。
+- 用固定 32 条数组保存退避目标（实体 ID、原始三个行为槽、`startedMs`、`untilMs`），不使用 `unordered_map` 或堆分配。
+- 通过 `Blind_FindBehavior("Civilian Combat")` 在 `AI::g_behaviors` 中按名称查找行为定义；`data\ai\ai_all_humans.xml` 中 `Civilian Combat` 的 `IDLE_TICK`、`SEE_ENEMY`、`HEAR_COMBAT` 等事件绑定到 `FLEE`。首次查找成功后缓存。
+- 找到后保存目标 `BrainNPC` 的 `m_defaultBehavior`、`m_combatBehavior`、`m_currentBehavior`，调用 `BrainNPC::StopActiveActivity(brain, true)`，再把三个槽位临时指向 `Civilian Combat`。
+- 退避时间内不调用 `CmdPinned`；HVT 和随机投降流程先执行，已投降目标跳过退避，不会覆盖 `Hostage` 行为。
+- `Blind_RetreatFrame` 在 `OnFrame` 每帧调用，但 `count == 0` 立即返回；只在 `now >= untilMs` 时调用 `GetEntityHuman` 检查目标，若存活、未投降、未被捕且 `m_currentBehavior` 仍是 `Civilian Combat`，则停止当前活动并恢复保存的三个行为槽；若当前行为已被游戏改成其他行为，只清除记录。
+- `untilMs = now + max(boostedMs, 0) + blindRetreatS * 1000`，默认退避持续 2 秒。
+- 绑定缺失、行为定义未找到或列表已满时 fail-open：只禁用/跳过该次退避并记录一次错误或 debug 日志，不修改硬编码偏移。
+- **未验证**：`Civilian Combat` 对持枪普通敌人是否能稳定进入 `FLEE`、是否出现丢枪、姿态或动画异常，仅从 `ai_all_humans.xml` 和 PDB 行为槽切换推断；需要在游戏内实测确认。
+
 ## 日志
 
 - 详细事件日志由 `debugLog` 开关控制，默认关闭；必要的绑定缺失、创建失败等错误日志不受该开关影响。
@@ -167,7 +188,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 - 普通频闪：`period = uint32(1000 / strobeHz)`；`period < 2ms` 时视为常亮；`phase = (nowMs + entityId * 137) % period`；`phase < period / 2` 时点亮，占空比 50%。`strobeHz` 设置范围 2..15 Hz。
 - 随机频闪：先将 `minHz = max(minHz, 1)`、`maxHz = max(maxHz, minHz)`；若 `maxHz > 30` 则 `maxHz = 30` 并把 `minHz` 压到不超过 30。每个周期 `cycle` 用确定性哈希计算：`h = Hash32(id * 2654435761u ^ Hash32(cycle + 1))`，`t = (h & 0xFFFF) / 65535.0`，`hz = minHz + (maxHz - minHz) * t`，`period = max(int(1000 / hz), 2)`；`phase < period / 2` 时点亮，占空比 50%。周期结束递增 `cycle`；暂停或回放跳变超过 5000ms 时重置 `cycle = 0`；完全不使用运行期随机数，重放按实体 ID 和周期号可复现。默认随机范围 `14~18 Hz`，设置范围 `4~30 Hz`。其中 `Hash32(x)` 为 `x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;`（32 位溢出运算）。
 - Auto 模式：每次交战开始时用独立 `mt19937 g_autoRng`（`random_device` 种子）取 `g_autoRng() & 1`：结果为 1 选随机频闪，为 0 选普通频闪；选择按 `Human_Client` 缓存到本次交战结束/脱战，再交战时重新随机；非 Auto 模式或脱战会清除缓存。因此 Auto 是 50/50 权重，不是按敌人数量或状态动态决定，且不同运行不保证复现。
-- 交战触发：`engageOnAim` 时搜索前方 25m、±10°、LOS 视角 20°、眼高 1.8m 内最近的可见敌人；先收集锥内候选并按距离从近到远做 LOS，找到最近可见目标即停止；同一敌人保持 `aimSettleS * 1000` 毫秒后触发；开火或瞄准触发后保持 `holdS * 1000` 毫秒；瞄准扫描最多每 100ms 一次，各队员按实体 ID 错开首次检测相位；`aimSettleS = 0` 仍保留 100ms 节流；破拆霰弹门不触发开火事件。
+- 交战触发：`engageOnAim` 时搜索前方 25m、±10°、LOS 视角 20°、眼高 1.8m 内最近的可见敌人；先收集锥内候选并按距离从近到远做 LOS，找到最近可见目标即停止；同一敌人保持 `aimSettleS * 1000` 毫秒后触发；开火或瞄准触发后保持 `holdS * 1000` 毫秒；瞄准扫描最多每 100ms 一次，各队员按实体 ID 错开首次检测相位；`aimSettleS = 0` 仍保留 100ms 节流；破拆霰弹门不触发开火事件。附近敌方开火（250ms 窗口、默认 12m 半径、90° 开火方向内且有视线、LOS 每名队员最多每 50ms 一次）同样会设置 `g_lastEngaged` 并按 `holdS` 保持。
 - 交付给 `Blind_AddLight` / `Blind_FlushFrame` 的频闪状态与 `Lights` 的物理开关状态分离：频闪只是渲染相位；开关提示音在逻辑状态（关闭 / 常亮 / 频闪）切换时播放一次，频闪内部明暗帧不重复播放；常亮切到频闪也会播放一次。
 
 ### 随机数、概率与语音规则
@@ -177,6 +198,8 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 普通致盲喊叫：`blindShout`，默认 25%；
   - 背身惊动喊叫：`blindBackShout`，默认 45%；
   - 普通敌人致盲投降：`blindAiSurrenderPct`，默认 2%；HVT 必定投降，不掷随机。
+  - 普通敌人致盲后退避：`blindRetreatPct`，默认 20%；只在 `newExposure` 且未投降/未逮捕/非 HVT 时掷一次；已在退避中的目标不再掷，只延长退避时间；HVT 不掷。
+  - 附近敌方开火不掷随机，只按 250ms 时间窗、默认 12m 半径、90° 开火方向范围和 LOS 判定。
 - 语音片段选择：致盲惨叫池 2 段、背身喊叫池 3 段；`index = rng() % count`；若选中片段与上一段全局播放片段相同且池长度 > 1，则改为 `(index + 1) % count`，避免连续重复。语音全局冷却 `2500ms`，同一敌人冷却 `8000ms`；只有成功创建并播放才更新冷却和“上一段”记录。概率判定在进入冷却检查前执行。
 - 已停用的 PanicFire 原型（`BlindPanic.cpp` 当前未接线）若恢复，使用 `uniform_real_distribution<float>` 随机：`angle ∈ [0, 2π)`、`distance ∈ [min(panicMin, panicMax), max(panicMin, panicMax)]` 米、`height ∈ [0.3, 1.5]` 米，生成一个随机弹着点。
 
@@ -189,4 +212,4 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 ## 已知未解决与踩坑
 
 - **PanicFire 已停用**：旧原型依赖反汇编偏移/底层字段，容易随游戏更新失效且曾导致崩溃，当前代码未接入；相关设置字段仍残留在配置结构中。恢复前应改用高层 PDB 接口并重新验证，不要直接搬回偏移逻辑。
-- **普通敌人逃跑**：`Normal Combat` 本身没有 `FLEE` 绑定，解除 pinned 后最常见的是恢复交战或找掩体，不一定会逃跑。若要强制普通敌人逃跑，需要另行验证原生 `FLEE` 行为切换或 `Activity_Flee`，当前未实现。
+- **普通敌人逃跑**：`Normal Combat` 本身没有 `FLEE` 绑定，解除 pinned 后最常见的是恢复交战或找掩体。当前尝试通过临时把 `BrainNPC` 三个行为槽切到 `"Civilian Combat"`（绑定 `FLEE`）实现退避，默认概率 20%、持续 2 秒，并保留原始行为槽以便恢复；该切换对持枪普通敌人的实际表现尚未在游戏内验证，若出现异常应直接禁用，不继续尝试底层偏移。

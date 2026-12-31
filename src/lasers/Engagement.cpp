@@ -18,6 +18,137 @@ constexpr float kPi = 3.14159265f;
 constexpr uint32_t kStrobeOffsetMs = 137; // per trooper id
 constexpr float kEyeHeightM = 1.8f; // as the game's sight checks
 constexpr int kAimCheckMs = 100; // rescan the aimed enemy at most this often (while aimSettleS > 0)
+constexpr int kThreatWindowMs = 250;
+constexpr int kMaxRecentEnemyShots = 8;
+constexpr int kDefendLosCheckMs = 50;
+constexpr int kMaxDefendChecks = 32;
+constexpr float kDefendAimConeDeg = 90.0f; // full angle around the enemy's aim
+
+struct EnemyShot {
+    uint32_t shooterId;
+    void* shooter;
+    game::Vector3 origin;
+    game::Vector3 aim;
+    int time;
+};
+EnemyShot g_enemyShots[kMaxRecentEnemyShots];
+int g_enemyShotCount = 0;
+int g_enemyShotNewestMs = -1000000;
+
+struct DefendCheck {
+    void* human;
+    int checkedMs;
+};
+DefendCheck g_defendChecks[kMaxDefendChecks] = {};
+
+// Fixed array, no allocation; consecutive shots from one shooter update its slot.
+void RecordEnemyShot(void* human, int now)
+{
+    if (!human) {
+        return;
+    }
+    if (g_enemyShotCount > 0 && now < g_enemyShotNewestMs) {
+        g_enemyShotCount = 0;
+    }
+    const uint32_t id = game::Entity_Common_m_id(human);
+    const game::Vector3 origin = game::Entity_Common_m_origin(human);
+    game::Vector3 aim = game::Human_Client_m_aimDirection(human);
+    float aimLength = std::sqrt(aim.x * aim.x + aim.z * aim.z);
+    if (aimLength < 1e-4f) {
+        const game::Vector3& forward = game::Entity_Common_m_forward(human);
+        aim = {forward.x, 0.0f, forward.z};
+        aimLength = std::sqrt(aim.x * aim.x + aim.z * aim.z);
+    }
+    if (aimLength >= 1e-4f) {
+        aim.x /= aimLength;
+        aim.z /= aimLength;
+    } else {
+        aim = {0.0f, 0.0f, 0.0f};
+    }
+    int slot = -1;
+    for (int i = 0; i < g_enemyShotCount; ++i) {
+        if (g_enemyShots[i].shooterId == id) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        if (g_enemyShotCount < kMaxRecentEnemyShots) {
+            slot = g_enemyShotCount++;
+        } else {
+            slot = 0;
+            for (int i = 1; i < g_enemyShotCount; ++i) {
+                if (g_enemyShots[i].time < g_enemyShots[slot].time) {
+                    slot = i;
+                }
+            }
+        }
+    }
+    g_enemyShots[slot] = {id, human, origin, aim, now};
+    g_enemyShotNewestMs = now;
+}
+
+void* LiveShotShooter(const EnemyShot& shot)
+{
+    void* client = *game::g_pGameClient;
+    if (!client || !shot.shooter || shot.shooterId == 0 || shot.shooterId >= game::kEntityPoolSize) {
+        return nullptr;
+    }
+    void* const* pool = &dk2ml::At<void*>(client, game::GameCommon_m_entityPool.Offset());
+    return pool[shot.shooterId] == shot.shooter ? shot.shooter : nullptr;
+}
+
+bool ShotVisible(void* human, const EnemyShot& shot)
+{
+    void* shooter = LiveShotShooter(shot);
+    if (!shooter) {
+        return false;
+    }
+    const game::Vector3& origin = game::Entity_Common_m_origin(human);
+    game::Vector3 eye{origin.x, origin.y + kEyeHeightM, origin.z};
+    game::Vector3 to{shot.origin.x - eye.x, shot.origin.y + 1.0f - eye.y, shot.origin.z - eye.z};
+    const float length = std::sqrt(to.x * to.x + to.y * to.y + to.z * to.z);
+    if (length < 1e-3f) {
+        return false;
+    }
+    to.x /= length;
+    to.y /= length;
+    to.z /= length;
+    uint32_t visionBlock = static_cast<uint32_t>(game::COL_VISION_BLOCK.Get());
+    return game::GameCommon_HasLineOfSight(&eye, &to, 360.0f, shooter, visionBlock, false);
+}
+
+int FindDefendCheck(void* human)
+{
+    for (int i = 0; i < kMaxDefendChecks; ++i) {
+        if (g_defendChecks[i].human == human) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void StoreDefendCheck(void* human, int now)
+{
+    int slot = -1;
+    int oldest = 0;
+    for (int i = 0; i < kMaxDefendChecks; ++i) {
+        if (g_defendChecks[i].human == human) {
+            slot = i;
+            break;
+        }
+        if (!g_defendChecks[i].human && slot < 0) {
+            slot = i;
+        }
+        if (g_defendChecks[i].checkedMs < g_defendChecks[oldest].checkedMs) {
+            oldest = i;
+        }
+    }
+    if (slot < 0) {
+        slot = oldest;
+    }
+    g_defendChecks[slot] = {human, now};
+}
 
 struct Aim {
     uint32_t enemy; // 0: cached "no enemy aimed at"
@@ -206,10 +337,15 @@ int ReceiveEventPre(DK2ML_Regs* regs, void*)
     void* human = dk2ml::Arg<void*>(regs, 0);
     int now = 0;
     if (dk2ml::Arg<int>(regs, 2) == static_cast<int>(game::EV_HUMAN_FIREARM_SHOT.Get()) && !game::Editing() &&
-        IsType(human, game::HUMAN_GOODGUY) && game::Entity_Common_m_health(human) > 0 &&
-        game::Human_Client_m_currentCommand(human) != static_cast<int>(game::HUMAN_CMD_SHOTGUN_DOOR.Get()) &&
-        Now(&now)) {
-        g_lastEngaged[human] = now;
+        game::Entity_Common_m_health(human) > 0 && Now(&now)) {
+        if (IsType(human, game::HUMAN_GOODGUY)) {
+            if (game::Human_Client_m_currentCommand(human) !=
+                static_cast<int>(game::HUMAN_CMD_SHOTGUN_DOOR.Get())) {
+                g_lastEngaged[human] = now;
+            }
+        } else if (IsType(human, game::HUMAN_BADGUY) && !game::Human_Client_m_isSurrendered(human)) {
+            RecordEnemyShot(human, now);
+        }
     }
     return DK2ML_CALL_ORIGINAL;
 }
@@ -230,6 +366,53 @@ bool Engagement_Active(void* human, const Behaviors& behaviors)
     if (behaviors.engageOnAim && AimSettled(human, now, behaviors.aimSettleS)) {
         g_lastEngaged[human] = now;
         return true;
+    }
+
+    if (behaviors.defendOnNearbyFire && g_enemyShotCount > 0) {
+        if (now < g_enemyShotNewestMs || now - g_enemyShotNewestMs > kThreatWindowMs) {
+            g_enemyShotCount = 0;
+        } else {
+            const int checkIndex = FindDefendCheck(human);
+            const bool recentlyChecked =
+                checkIndex >= 0 && now >= g_defendChecks[checkIndex].checkedMs &&
+                now - g_defendChecks[checkIndex].checkedMs < kDefendLosCheckMs;
+            if (!recentlyChecked) {
+                const float radius =
+                    std::clamp(behaviors.defendRadiusM, kDefendRadiusRange.min, kDefendRadiusRange.max);
+                const float radius2 = radius * radius;
+                const float aimConeCos = std::cos(kDefendAimConeDeg * 0.5f * kPi / 180.0f);
+                const game::Vector3& origin = game::Entity_Common_m_origin(human);
+                int nearest = -1;
+                float nearestDist2 = radius2;
+                for (int i = 0; i < g_enemyShotCount; ++i) {
+                    const EnemyShot& shot = g_enemyShots[i];
+                    if (now < shot.time || now - shot.time > kThreatWindowMs) {
+                        continue;
+                    }
+                    const float dx = origin.x - shot.origin.x;
+                    const float dz = origin.z - shot.origin.z;
+                    const float dist2 = dx * dx + dz * dz;
+                    if (dist2 > nearestDist2) {
+                        continue;
+                    }
+                    if (shot.aim.x != 0.0f || shot.aim.z != 0.0f) {
+                        const float dist = std::sqrt(dist2);
+                        if (dist > 1e-3f && (dx * shot.aim.x + dz * shot.aim.z) / dist < aimConeCos) {
+                            continue;
+                        }
+                    }
+                    nearest = i;
+                    nearestDist2 = dist2;
+                }
+                if (nearest >= 0) {
+                    StoreDefendCheck(human, now);
+                    if (ShotVisible(human, g_enemyShots[nearest])) {
+                        g_lastEngaged[human] = now;
+                        return true;
+                    }
+                }
+            }
+        }
     }
 
     auto found = g_lastEngaged.find(human);
@@ -323,6 +506,10 @@ void Engagement_Forget(void* human)
     g_aims.erase(human);
     g_randomStrobes.erase(human);
     g_autoModes.erase(human);
+    int check = FindDefendCheck(human);
+    if (check >= 0) {
+        g_defendChecks[check] = {};
+    }
 }
 
 void Engagement_MissionStart()
@@ -331,4 +518,9 @@ void Engagement_MissionStart()
     g_aims.clear();
     g_randomStrobes.clear();
     g_autoModes.clear();
+    g_enemyShotCount = 0;
+    g_enemyShotNewestMs = -1000000;
+    for (DefendCheck& check : g_defendChecks) {
+        check = {};
+    }
 }

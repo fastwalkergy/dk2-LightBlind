@@ -15,6 +15,7 @@
 
 #include "BlindGame.h"
 #include "BlindInternal.h"
+#include "BlindRetreat.h"
 #include "Lasers.h"
 #include "game/Game.h"
 
@@ -138,7 +139,9 @@ bool BlindInCooldown(int now, int lastMs, int cooldownMs)
 void Blind_Forget(void* human)
 {
     if (human) {
-        g_exposed.erase(game::Entity_Common_m_id(human));
+        const uint32_t id = game::Entity_Common_m_id(human);
+        g_exposed.erase(id);
+        Blind_RetreatForget(id);
     }
 }
 
@@ -148,6 +151,7 @@ void Blind_MissionStart()
     g_frameLightCount = 0;
     g_glanceWindowMs = 0;
     g_glanceUsed = 0;
+    Blind_RetreatMissionStart();
     BlindVoice_MissionStart();
 }
 
@@ -431,11 +435,13 @@ void Blind_FlushFrame()
             exposed.pinThisExposure = !isEnemy || (!glance && BlindRollChance(kDirectPinPct));
         }
         BlindGame::CmdStun(serverHuman, boostedMs);
-        if (BlindGame::CmdPinned && exposed.pinThisExposure) {
-            BlindGame::CmdPinned(serverHuman);
-        }
+        bool retreating = false;
         if (isEnemy) {
             Blind_SurrenderAfterDazzle(enemy, serverHuman, id, newExposure);
+            retreating = Blind_RetreatAfterDazzle(serverHuman, id, newExposure, boostedMs, now);
+        }
+        if (BlindGame::CmdPinned && exposed.pinThisExposure && !retreating) {
+            BlindGame::CmdPinned(serverHuman);
         }
         exposed.lastStunMs = now;
         if (glance) {

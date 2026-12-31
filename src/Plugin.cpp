@@ -189,6 +189,8 @@ void LoadBehaviors(const std::wstring& prefix, Behaviors& b)
     if (b.strobeRandomMinHz > b.strobeRandomMaxHz) {
         std::swap(b.strobeRandomMinHz, b.strobeRandomMaxHz);
     }
+    b.defendOnNearbyFire = ReadInt((prefix + L"DefendOnFire").c_str(), b.defendOnNearbyFire) != 0;
+    b.defendRadiusM = ReadFloat((prefix + L"DefendRadiusM").c_str(), b.defendRadiusM, kDefendRadiusRange);
 }
 
 void SaveBehaviors(SectionWriter& out, const std::wstring& prefix, const Behaviors& b)
@@ -204,6 +206,8 @@ void SaveBehaviors(SectionWriter& out, const std::wstring& prefix, const Behavio
     out.Int(prefix + L"StrobeRandomVersion", 2);
     out.Float(prefix + L"StrobeRandomMinHz", b.strobeRandomMinHz);
     out.Float(prefix + L"StrobeRandomMaxHz", b.strobeRandomMaxHz);
+    out.Int(prefix + L"DefendOnFire", b.defendOnNearbyFire);
+    out.Float(prefix + L"DefendRadiusM", b.defendRadiusM);
 }
 
 // Per-trooper mode keeps the global switches on; Units holds the start states.
@@ -274,6 +278,8 @@ void LoadSettings()
         s.blindShout = ReadFloat(L"blindShout", s.blindShout, kShoutRange);
         s.blindBackShout = ReadFloat(L"blindBackShout", s.blindBackShout, kShoutRange);
         s.blindAiSurrenderPct = ReadFloat(L"blindAiSurrenderPct", s.blindAiSurrenderPct, kAiSurrenderRange);
+        s.blindRetreatPct = ReadFloat(L"blindRetreatPct", s.blindRetreatPct, kRetreatPctRange);
+        s.blindRetreatS = ReadFloat(L"blindRetreatS", s.blindRetreatS, kRetreatRange);
         s.blindStackPct = ReadFloat(L"blindStackPct", s.blindStackPct, kBlindStackRange);
         s.blindGlancePct = ReadFloat(L"blindGlancePct", s.blindGlancePct, kGlancePctRange);
         s.blindEyeRadiusM = ReadFloat(L"blindEyeRadiusM", s.blindEyeRadiusM, kEyeRadiusRange);
@@ -442,6 +448,12 @@ void AddBehaviorOptions(const char* header, Behaviors& b)
               &b.aimSettleS, kSettleRange.min, kSettleRange.max, "%.2f s");
     AddOption(DK2ML_OPTION_FLOAT, "Keep the behavior after", "How long engaging lasts after the last shot or sighting",
               &b.holdS, kHoldRange.min, kHoldRange.max, "%.2f s");
+    AddOption(DK2ML_OPTION_BOOL, "Start when an enemy fires nearby",
+              "Also start the behavior when an enemy fires within the radius below, even if this trooper is not aiming "
+              "or shooting",
+              &b.defendOnNearbyFire);
+    AddOption(DK2ML_OPTION_FLOAT, "Nearby fire radius", "Distance within which enemy gunfire triggers the behavior",
+              &b.defendRadiusM, kDefendRadiusRange.min, kDefendRadiusRange.max, "%.0f m");
     AddOption(DK2ML_OPTION_FLOAT, "Strobe speed", "Blinks per second in Strobe mode", &b.strobeHz, kStrobeRange.min,
               kStrobeRange.max, "%.1f Hz");
     AddOption(DK2ML_OPTION_FLOAT, "Random strobe min speed",
@@ -571,6 +583,13 @@ void AddOptions()
               "Percent chance that a regular enemy dazzled on a new exposure gives up at once and becomes arrestable; "
               "0 = off. Arrest targets (HVT) always surrender when dazzled, regardless of this setting",
               &g_settings.blindAiSurrenderPct, kAiSurrenderRange.min, kAiSurrenderRange.max, "%.0f %%");
+    AddOption(DK2ML_OPTION_FLOAT, "Retreat after blind chance",
+              "Percent chance that a regular enemy dazzled on a new exposure briefly flees after recovering; 0 = off. "
+              "HVT and surrendered enemies are unaffected",
+              &g_settings.blindRetreatPct, kRetreatPctRange.min, kRetreatPctRange.max, "%.0f %%");
+    AddOption(DK2ML_OPTION_FLOAT, "Retreat duration",
+              "How long a dazzled enemy keeps fleeing after its stun ends",
+              &g_settings.blindRetreatS, kRetreatRange.min, kRetreatRange.max, "%.2f s");
 
     AddHeader("Light blinding - advanced");
     AddOption(DK2ML_OPTION_FLOAT, "Glance budget window",
@@ -666,6 +685,7 @@ void Toggle(int key, bool light)
 void OnFrame(const DK2ML_Event*, void*)
 {
     Blind_FlushFrame();
+    Blind_RetreatFrame();
     Blind_SoundTick();
     bool capture = Window_WantsInput();
     if (capture != g_capturing && dk2ml::CaptureInput(g_api, capture)) {
@@ -748,6 +768,8 @@ void Settings_Save()
     out.Float(L"blindShout", s.blindShout);
     out.Float(L"blindBackShout", s.blindBackShout);
     out.Float(L"blindAiSurrenderPct", s.blindAiSurrenderPct);
+    out.Float(L"blindRetreatPct", s.blindRetreatPct);
+    out.Float(L"blindRetreatS", s.blindRetreatS);
     out.Float(L"blindStackPct", s.blindStackPct);
     out.Float(L"blindGlancePct", s.blindGlancePct);
     out.Float(L"blindEyeRadiusM", s.blindEyeRadiusM);

@@ -16,13 +16,11 @@ namespace {
 
 bool g_loggedMissing = false;
 
-void* FindBehavior(const char* wanted)
+} // namespace
+
+void* Blind_FindBehavior(const char* wanted)
 {
     if (!BlindGame::CanSwitchBehavior()) {
-        if (!g_loggedMissing) {
-            g_loggedMissing = true;
-            game::api->Log("blind: hostage behavior bindings missing (see missing names above); surrender won't hold");
-        }
         return nullptr;
     }
     uint8_t* base = BlindGame::g_behaviors.Address();
@@ -42,8 +40,6 @@ void* FindBehavior(const char* wanted)
     return nullptr;
 }
 
-} // namespace
-
 bool SurrenderHold::TakeOver(void* serverHuman, uint32_t id)
 {
     if (!serverHuman) {
@@ -53,7 +49,14 @@ bool SurrenderHold::TakeOver(void* serverHuman, uint32_t id)
     if (!brain) {
         return false;
     }
-    void* hostage = FindBehavior("Hostage");
+    if (!BlindGame::CanSwitchBehavior()) {
+        if (!g_loggedMissing) {
+            g_loggedMissing = true;
+            game::api->Log("blind: hostage behavior bindings missing (see missing names above); surrender won't hold");
+        }
+        return false;
+    }
+    void* hostage = Blind_FindBehavior("Hostage");
     if (!hostage) {
         if (!g_loggedMissing) {
             g_loggedMissing = true;

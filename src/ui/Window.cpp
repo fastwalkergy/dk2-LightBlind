@@ -585,6 +585,12 @@ bool DrawBehaviors(const char* title, const char* id, Behaviors& b)
     imgui::Spacing();
     sprintf_s(label, "Keep the behavior after##%s", id);
     changed |= Slider(label, &b.holdS, kHoldRange, "%.2f s");
+    sprintf_s(label, "Start when an enemy fires nearby##%s", id);
+    changed |= imgui::Checkbox(label, &b.defendOnNearbyFire);
+    if (b.defendOnNearbyFire) {
+        sprintf_s(label, "Nearby fire radius##%s", id);
+        changed |= Slider(label, &b.defendRadiusM, kDefendRadiusRange, "%.0f m");
+    }
     if (b.mode == kBehaviorStrobe || b.mode == kBehaviorAuto) {
         sprintf_s(label, "Strobe speed##%s", id);
         changed |= Slider(label, &b.strobeHz, kStrobeRange, "%.1f Hz");
