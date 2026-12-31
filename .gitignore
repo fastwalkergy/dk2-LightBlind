@@ -1,4 +1,4 @@
-# Whitelist: only .gitignore, .clang-format, LICENSE, LICENSE_UPSTREAM, README*.md, CMakeLists.txt, cmake/,
+# Whitelist: only .gitignore, .clang-format, LICENSE, LICENSE_UPSTREAM, README*.md, GAME_INTERNALS.md, CMakeLists.txt, cmake/,
 # dk2ml/, mod/, src/, tools/, artwork/ are tracked.
 # Both "/dir" and "/dir/" negations are needed so VS Code's explorer recognizes the folder too.
 /*
@@ -8,6 +8,7 @@
 !/LICENSE_UPSTREAM
 !/README.md
 !/README_zh.md
+!/GAME_INTERNALS.md
 !/CMakeLists.txt
 !/cmake
 !/cmake/

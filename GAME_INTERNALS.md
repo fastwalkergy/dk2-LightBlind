@@ -1,0 +1,192 @@
+# Door Kickers 2 游戏内部机制记录
+
+> 用途：汇总本项目已经查证的游戏内部接口、PDB 符号、AI 行为和判定逻辑，后续开发直接查本文，避免重复逆向。
+>
+> 维护约定：以后查实新的机制、符号或配置，直接追加到对应章节或新增章节，注明来源和日期；未经验证的推测必须明确标注“未验证”，不要写成结论。
+
+## 环境与工具
+
+- 主程序 / PDB：`DoorKickers2.exe`、`DoorKickers2.pdb`
+- 当前 exe 文件版本：`1.0.16.0`（2026-12-31）
+- AI 行为配置：`data\ai\ai_all_humans.xml`
+- 先天能力配置：`data\entities\human_innate_abilities.xml`
+- 角色档案：`%LOCALAPPDATA%\KillHouseGames\DoorKickers2\roster.xml`
+- 模组设置：`%LOCALAPPDATA%\KillHouseGames\DoorKickers2\dk2ml\dk2_lightblind\settings.ini`
+- 模组日志：`%LOCALAPPDATA%\KillHouseGames\DoorKickers2\dk2ml\dk2ml.log`
+- 当前上传目录：`%LOCALAPPDATA%\KillHouseGames\DoorKickers2\mods_upload\dk2_visible_lasers`
+- 翻译仓库：`doorkickers-translation` 仓库，本模组词条在 `mod\translations\zh\01_vlasers.txt`，同步到 `mods_upload\dk2_i18n`
+
+PDB 查询示例：
+
+```powershell
+llvm-pdbutil dump -publics '<游戏安装目录>\DoorKickers2.pdb' |
+    Select-String -Pattern '关键词'
+```
+
+代码中共享的游戏绑定集中在 `src\game\Game.h`；致盲专用绑定在 `src\gameplay\BlindGame.h`；开灯延迟绑定在 `src\lasers\LightDelay.cpp`。所有游戏符号都按 PDB 名称解析并使用 `dk2ml::Optional`，不写死偏移量。
+
+## 已确认的 PDB 接口
+
+| 接口 | 符号 / 绑定 | 说明 |
+| --- | --- | --- |
+| `Human_Server::CmdStun(int ms)` | `?CmdStun@Human_Server@@QEAAXH@Z` | 原版闪光弹眩晕。`ms <= 150` 会被忽略；把 `m_stunnedUntil` 设为 `max(当前值, 服务器游戏时间 + ms)`，并停止其指令。 |
+| `Human_Server::CmdPinned()` | `Human_Server::CmdPinned` | 压制状态（状态指令 7），可能自行触发喊叫；被调用后会压住目标行动，叠加在眩晕上时目标会原地不动。 |
+| `Human_Server::CmdQueueSurrender(bool)` | `?CmdQueueSurrender@Human_Server@@QEAAX_N@Z` | 排队进入投降状态。 |
+| `Human_Server::Die()` | `?Die@Human_Server@@UEAAXXZ` | 当前被 Hook：在死亡处理前清除被击杀目标的 `m_isSurrendered`（服务端与客户端镜像），避免已投降 HVT 被杀后仍被算作“已逮捕”。 |
+| `GameServer::GetEntity<Human_Server>(uint32_t id)` | `??$GetEntity@VHuman_Server@@@GameServer@@QEAAPEAVHuman_Server@@I@Z` | 从全局 `g_pGameServer` 按实体 ID 取服务端实体。 |
+| `Brain::AddEvent(const AI::sAwarenessEvent&)` | `?AddEvent@Brain@AI@@QEAAXAEBUsAwarenessEvent@2@@Z` | 向 `Human_Server::m_pBrain` 投递 AI 感知事件。 |
+| `Human_Client::GetEyePos(Vector3& eye, Vector3& look)` | `?GetEyePos@Human_Client@@QEBA_NAEAVVector3@@0@Z` | 返回敌人眼睛位置和注视点；即使返回 `false` 也会填充两个点。 |
+| `Human_GetInnateAbilityBonus(const char* target, const List& abilities, float rankRatio, float fatigueModifier)` | `?Human_GetInnateAbilityBonus@@YAMPEBDAEBV?$List@UsHumanInnateAbility@@@@MM@Z` | 计算先天能力修正，参数细节见下文。 |
+
+常用字段：`Human_Server::{m_pBrain, m_isSurrendered, m_isArrested, m_innateAbilities, m_rankCompletionRatio}`、`Human_Template::isVIP`、`Human_Client::{m_aimDirection, m_isSurrendered}`、`Entity_Common::{m_id, m_origin, m_forward, m_health}`、`GameCommon::m_gameTime`（毫秒，受慢动作影响，暂停时停止）、`AI::g_behaviors`、`AI::g_numBehaviors`。
+
+PDB 还包含原版逃跑行为符号（当前未接入）：`AI::Activity_Flee`、`AI::Activity_FleeVIP`，以及 `CanActivate`、`Activate`、`Update`、`CleanUp`、`TryToFleeMap` 等方法。是否适合直接调用尚未验证。
+
+## 先天能力、军衔与开灯延迟
+
+角色面板的三个独立概念：
+
+- **军衔**：如“总军士长 10”，对应 `Human_Server::m_rankCompletionRatio`（0~1）。
+- **属性等级 / 先天能力**：如“神射枪法 / 突击射法 / 战场技法”，来自 `m_innateAbilities` 和 `human_innate_abilities.xml`。
+- **技能**：面板底部徽章，对应 `m_skills`（如 `SKILL_SPEEDY_RIFLES`、`SKILL_PISTOL_TRANSITION`、`SKILL_BACKSTABBING`）。目前没有查到直接控制开灯速度的技能。
+
+`AssaultShooting`（突击射法）定义的 modifier target 是 `minAimTime` 和 `maxAimTime`，范围都是 `+15`（未训练）到 `-15`（满训练）。调用时必须传 **target 名**，不能传能力名 `"AssaultShooting"`：
+
+```cpp
+Human_GetInnateAbilityBonus("minAimTime", abilities, rankRatio, 0.0f);
+```
+
+- 第一个参数传 `"AssaultShooting"` 时所有角色都会得到 `0.00`，导致所有人的延迟被归一化成中间值。
+- 第三参数是 `rankCompletionRatio`，游戏自己的 `Human_ApplyInnateAbilities` 会把军衔进度传进来。
+- 第四参数是疲劳修正；游戏在疲劳时大约传 `-0.3`，当前模组固定传 `0.0f`，让开灯延迟不受疲劳影响。
+- 必须从 `Human_Server` 读取 `m_innateAbilities` 和 `m_rankCompletionRatio`。只读 `Human_Client::m_innateAbilities` 会缺少军衔加成。
+- 延迟公式：`slowMs + (fastMs - slowMs) * clamp((15 - bonus) / 30, 0, 1)`。当前默认 `slowMs = 300`、`fastMs = 80`。
+- **开灯延迟缓存**：每名队员的延迟按实体 ID 在任务内只计算一次并缓存；中途修改设置不会刷新当前任务，下一局生效。关灯后重新开灯会保留该队员缓存延迟，但会重新开始计时；任务开始和实体销毁时清理缓存。
+- 2026-12-30/31 日志实测：满级 `rank 1.00 AssaultShooting -15.00 -> 80 ms`；新手 `rank 0.00 AssaultShooting 8.40 -> 252 ms`。
+
+## AI 行为与感知事件
+
+`data\ai\ai_all_humans.xml` 中的关键行为：
+
+| 行为 | 逃跑相关配置 |
+| --- | --- |
+| `Normal Guy` / `Normal Combat` | **没有** `FLEE` 行为绑定；遇敌进入 `ENGAGE_ENEMY` / `INVESTIGATE` 等战斗行为，被致盲后不会自然四散逃跑。 |
+| `HVT` / `HVT Combat` | `HVT Combat` 的 `IDLE_TICK`、`SEE_ENEMY`、`SELF_TOOK_DAMAGE`、`HEAR_THREAT` 等会切到 `FLEE_VIP`。 |
+| `Civilian` / `Civilian Combat` | `Civilian Combat` 的 `IDLE_TICK`、`HEAR_COMBAT`、`SEE_ENEMY`、`SEE_DEAD_BODY`、`SELF_TOOK_DAMAGE`、`HEAR_SNIPER_SHOT` 等会切到 `FLEE`。 |
+| `Hostage` | `IDLE_TICK` 进入 `IDLE_HOSTAGE`（举手、不移动、不战斗）。 |
+| `Fake Hostage` | 继承 `Normal Combat`，`IDLE_TICK` 进入 `IDLE_HOSTAGE`。 |
+| `BeingControlled` | `IDLE_TICK` -> `AICMD_HOLD`，`CMD_FOLLOW` -> `AICMD_FOLLOW` 等。 |
+
+`AI::sAwarenessEvent`（64 字节）在当前项目中的布局：
+
+```cpp
+struct AwarenessEvent {
+    int type;
+    int subType;
+    uint32_t emitterId;
+    uint32_t reserved;
+    void* emitter;
+    void* item;
+    Vector3 location;
+    float radius;
+    Vector3 v2;
+    float tail;
+};
+```
+
+背身惊动使用的是原版大声枪响同类事件：`type = 10`（`HEAR_COMBAT`）、`subType = 7`（`ST_EQUIPMENT`），`emitterId` 为开灯士兵实体 ID，`location` 为灯光位置。`Normal Guy` 收到后会 `becomeAlerted` 并进入调查。
+
+## 投降与原地待逮捕
+
+仅设置 `m_isSurrendered` 不足以让普通敌人停止战斗活动（`Activity_Engage` 甚至会清掉它），持续 `CmdStun` 又会冻结成错误姿态。当前方案：
+
+1. 找到 `AI::g_behaviors` 数组中名称为 `"Hostage"` 的行为定义（通过 `sBehaviorDefinition::name` 的 `HashedString` 读取字符串）。
+2. 调用 `BrainNPC::StopActiveActivity(brain, true)` 停止当前活动。
+3. 把 `BrainNPC` 的 `m_defaultBehavior`、`m_combatBehavior`、`m_currentBehavior` 都指向 `Hostage` 定义。
+4. 调用 `CmdQueueSurrender(true)`，同时设置服务端 `m_isSurrendered = true` 并镜像到客户端。
+5. 不直接写 `m_isArrested`；原版逮捕要求目标已投降且 `!m_isArrested`（并检查 `m_isControlable` 等原版条件）。
+
+HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通敌人每次新暴露默认 2% 概率投降。
+
+## 当前致盲判定与行为
+
+`Blind_Update` 在客户端帧从 `Lights_Show` 调用，遍历 `Human_Client_typeList`：
+
+- 只处理 `HUMAN_BADGUY` / `HUMAN_GOODGUY`，排除死亡、自身、已投降目标；队友默认不致盲。
+- 视线用 `GameCommon::HasLineOfSight(origin, dir, fovDeg=120, enemy, COL_VISION_BLOCK, false)` 检查。
+- 朝向用 `Human_Client::m_aimDirection` 的水平分量（退化时用 `Entity_Common::m_forward`），默认视野角 60°。
+- 几何判定：
+  - 完整灯光光锥半角 `halfWidthDeg = widthDeg * 0.5` 用于身体/余光判定。
+  - 直射眼睛使用内锥 `0.6 * halfWidthDeg`；另外光束轴线到眼睛距离 `<= blindEyeRadiusM`（默认 0.30m）也算直射容差。
+  - 常亮灯只在直射眼睛时致盲一次；频闪灯在直射之外，若身体在完整光锥内且处于视野中，则按余光处理（默认 50% 时长，每 0.3 秒窗口最多 2 个目标）。
+- 距离衰减：2m 内满时长，灯光射程边缘剩默认 40%。
+- 多灯叠加：同一帧/2ms 内同一目标被多个不同队友的灯照到，每多一盏额外 +50%，最高 3 倍；最多记录 4 个来源。
+- 状态施加：
+  - 所有命中目标都吃 `CmdStun`。
+  - 敌人被余光命中不调用 `CmdPinned`；被直射眼睛时约 50% 概率调用 `CmdPinned`，其余只吃眩晕，眩晕结束后交给原版 AI 恢复行动。队友仍保持原有始终 pinned 逻辑。
+  - 被压制的目标在本次曝光内保持压制；频闪刷新不会重新随机切换。
+- 之前敌人“全部杵着”的原因是所有命中都无条件调用 `CmdStun + CmdPinned`，而直射判定原本覆盖整个完整光锥，导致几乎所有目标都进入长眩晕 + 压制。
+
+## 日志
+
+- 详细事件日志由 `debugLog` 开关控制，默认关闭；必要的绑定缺失、创建失败等错误日志不受该开关影响。
+- 常见日志前缀：`blind:`（致盲、投降、背身惊动）、`light delay:`（开灯延迟计算）。
+
+## 模组数值计算与随机规则
+
+### 致盲数值
+
+- 基础眩晕：`stunMs = int(blindS * 1000)`；`stunMs <= 150`（或 `blindS = 0`）时不生效。默认 `blindS = 1.5s`。
+- 余光眩晕：`glanceMs = int(stunMs * blindGlancePct / 100)`；默认 `blindGlancePct = 50%`。余光只在频闪时成立，且要求 `glanceMs > 150`、身体点在完整光锥内并处于视野内。
+- 距离衰减：`near = blindFalloffNearM`，`far = blindFalloffFarPct / 100`，`d` 为灯到眼睛的距离，`range = light.rangeM`：
+  - `d <= near` 或 `range <= near`：`falloff = 1`；
+  - 否则 `t = min((d - near) / (range - near), 1)`，`falloff = 1 - t * (1 - far)`。
+  - 默认 2m 内 100%，射程边缘 40%。
+- 基础时长：`appliedMs = int((glance ? glanceMs : stunMs) * falloff)`；若结果 `<= 150ms` 则抬到 `151ms`。队友护目镜开启时：余光直接无效；直射眼睛 `appliedMs = max(appliedMs / 2, 151)`。
+- 余光预算：每 `blindGlanceWindowS`（默认 0.3s）窗口内最多成功施加余光 `blindGlanceMax`（默认 2）次；`blindGlanceMax <= 0` 不限制；窗口按客户端游戏时间重置。
+- 多灯叠加：同一目标在 2ms 内被不同开灯士兵的灯照到，最多记录 4 个来源；`stackMul = clamp(1 + (activeLights - 1) * blindStackPct / 100, 1, 3)`；最终 `boostedMs = int(appliedMs * stackMul)`。默认每多一盏 +50%，上限 3 倍。
+- 频闪刷新：`exposureGapMs = int(blindSteadyGapS * 1000)`，`minIntervalMs = int(blindMinIntervalS * 1000)`；`appliedRefreshMs = max(boostedMs / 2, minIntervalMs)`。频闪在上次 `lastStunMs` 后未达到 `appliedRefreshMs` 时视为刷新帧，不重复调用 `CmdStun`，只更新暴露时间；刷新期间 LOS 复查间隔 `losRecheckMs = clamp(exposureGapMs / 2, 20, 150)`。
+- 曝光判定：`newExposure = now < lastLitMs || now - lastLitMs > exposureGapMs`；常亮灯同一次曝光只致盲一次，频闪按刷新周期重复施加。
+- 视野与眼睛：
+  - `faceCos = cos(clamp(blindFaceConeDeg, 1, 180) * π / 180)`；敌人朝向水平分量与指向灯光方向的点积 `>= faceCos` 才算正对灯光。默认 `blindFaceConeDeg = 60°`。
+  - 灯光样式 `widthDeg` 先 clamp 到 `1..179`，`halfWidthDeg = widthDeg / 2`；身体/余光判定使用完整光锥 `cos(halfWidthDeg)`。
+  - 直射内锥使用 `cos(halfWidthDeg * 0.6)`；或者眼睛到光束轴线的垂直距离 `<= clamp(blindEyeRadiusM, 0, 5)`（默认 0.30m）也算直射容差。`kEyeConeScale = 0.6` 为固定值。
+  - 灯光方向由 `Lights.cpp` 把瞄准方向下压 `8°`（`kTiltDeg`）并归一化后传入致盲判定。
+
+### 开灯延迟数值
+
+- `slowMs = lround(clamp(lightDelaySlowS, 0, 1) * 1000)`，`fastMs = lround(clamp(lightDelayFastS, 0, 1) * 1000)`；默认 `slowMs = 300`、`fastMs = 80`。
+- `rankRatio = clamp(Human_Server::m_rankCompletionRatio, 0, 1)`；
+- `bonus = Human_GetInnateAbilityBonus("minAimTime", m_innateAbilities, rankRatio, 0.0f)`；
+- `skill01 = clamp((15 - bonus) / 30, 0, 1)`；
+- `delayMs = lround(slowMs + (fastMs - slowMs) * skill01)`。
+- 每名队员按实体 ID 只计算一次 `delayMs`；`lightDelayBySkill = false` 时直接为 0。`lightAtStart` 开局已亮时不延迟；关灯再开灯保留 `delayMs` 并从 `now + delayMs` 重新计时；任务开始和实体销毁清空缓存。
+
+### 交战与频闪数值
+
+- 普通频闪：`period = uint32(1000 / strobeHz)`；`period < 2ms` 时视为常亮；`phase = (nowMs + entityId * 137) % period`；`phase < period / 2` 时点亮，占空比 50%。`strobeHz` 设置范围 2..15 Hz。
+- 随机频闪：先将 `minHz = max(minHz, 1)`、`maxHz = max(maxHz, minHz)`；若 `maxHz > 30` 则 `maxHz = 30` 并把 `minHz` 压到不超过 30。每个周期 `cycle` 用确定性哈希计算：`h = Hash32(id * 2654435761u ^ Hash32(cycle + 1))`，`t = (h & 0xFFFF) / 65535.0`，`hz = minHz + (maxHz - minHz) * t`，`period = max(int(1000 / hz), 2)`；`phase < period / 2` 时点亮，占空比 50%。周期结束递增 `cycle`；暂停或回放跳变超过 5000ms 时重置 `cycle = 0`；完全不使用运行期随机数，重放按实体 ID 和周期号可复现。默认随机范围 `14~18 Hz`，设置范围 `4~30 Hz`。其中 `Hash32(x)` 为 `x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;`（32 位溢出运算）。
+- Auto 模式：每次交战开始时用独立 `mt19937 g_autoRng`（`random_device` 种子）取 `g_autoRng() & 1`：结果为 1 选随机频闪，为 0 选普通频闪；选择按 `Human_Client` 缓存到本次交战结束/脱战，再交战时重新随机；非 Auto 模式或脱战会清除缓存。因此 Auto 是 50/50 权重，不是按敌人数量或状态动态决定，且不同运行不保证复现。
+- 交战触发：`engageOnAim` 时搜索前方 25m、±10°、LOS 视角 20°、眼高 1.8m 内最近的可见敌人；同一敌人保持 `aimSettleS * 1000` 毫秒后触发；开火或瞄准触发后保持 `holdS * 1000` 毫秒；瞄准扫描最多每 100ms 一次；破拆霰弹门不触发开火事件。
+- 交付给 `Blind_Update` 的频闪状态与 `Lights` 的物理开关状态分离：频闪只是渲染相位；开关提示音只在灯光整体开始/结束激活时播放一次。
+
+### 随机数、概率与语音规则
+
+- 致盲模块使用 `std::mt19937 g_rng{std::random_device{}()}`；`BlindRollChance(percent)` 实现为 `percent > 0 && int(rng() % 100) < int(percent)`，`percent` 会截断为整数百分比（例如 2.9 按 2 处理）。以下概率都只在 `newExposure` 时掷一次：
+  - 敌人直射眼睛是否 `CmdPinned`：固定 `50%`；余光不掷（不压制）；队友固定压制；
+  - 普通致盲喊叫：`blindShout`，默认 25%；
+  - 背身惊动喊叫：`blindBackShout`，默认 45%；
+  - 普通敌人致盲投降：`blindAiSurrenderPct`，默认 2%；HVT 必定投降，不掷随机。
+- 语音片段选择：致盲惨叫池 2 段、背身喊叫池 3 段；`index = rng() % count`；若选中片段与上一段全局播放片段相同且池长度 > 1，则改为 `(index + 1) % count`，避免连续重复。语音全局冷却 `2500ms`，同一敌人冷却 `8000ms`；只有成功创建并播放才更新冷却和“上一段”记录。概率判定在进入冷却检查前执行。
+- 已停用的 PanicFire 原型（`BlindPanic.cpp` 当前未接线）若恢复，使用 `uniform_real_distribution<float>` 随机：`angle ∈ [0, 2π)`、`distance ∈ [min(panicMin, panicMax), max(panicMin, panicMax)]` 米、`height ∈ [0.3, 1.5]` 米，生成一个随机弹着点。
+
+### 灯光渲染数值
+
+- 灯光亮度闪烁（确定性，不使用随机数）：`t = gameTimeMs / 1000`，`phase = frac(entityId * 0.6180339887 + 0.61)`，`Wobble(x, phase) = (sin(2π(x + phase)) + 0.5 sin(2π(2.3x + 2.17phase + 0.31)) + 0.25 sin(2π(4.1x + 3.41phase + 0.73))) / 1.75`，`level = 1 + flicker * 0.05 * Wobble(3.0 * t, phase)`；灯光 `colorMultiplier = brightness * level`。
+- 光锥 sprite：`length = min(coneLengthM, lightReachM)`，`length < 0.1m` 隐藏；宽度 `= 1.3 * 2 * length * tan(widthDeg / 2)`；透明度 `alpha = clamp(128 * coneStrength * level, 1, 255)`。
+- 镜头方向光晕：`glowSizeM = 0.3 * glowSize`；光束与相机夹角超过 `glowAngleDeg` 后按 `20°` 做 smoothstep 淡出；`seen = min(GlowSeen * level, 1)`，alpha 和 RGB 都乘以 `seen`。激光粗细、亮度、点大小等样式值直接作为渲染倍率使用，不再额外计算。
+
+## 已知未解决与踩坑
+
+- **PanicFire 已停用**：旧原型依赖反汇编偏移/底层字段，容易随游戏更新失效且曾导致崩溃，当前代码未接入；相关设置字段仍残留在配置结构中。恢复前应改用高层 PDB 接口并重新验证，不要直接搬回偏移逻辑。
+- **普通敌人逃跑**：`Normal Combat` 本身没有 `FLEE` 绑定，解除 pinned 后最常见的是恢复交战或找掩体，不一定会逃跑。若要强制普通敌人逃跑，需要另行验证原生 `FLEE` 行为切换或 `Activity_Flee`，当前未实现。
