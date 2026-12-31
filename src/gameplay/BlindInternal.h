@@ -39,7 +39,7 @@ bool Blind_PlayVoice(BlindVoicePool pool, Exposed& exposed, int now, uint32_t so
 void BlindVoice_MissionStart();
 
 // --- BlindAlertBack.cpp ---
-void Blind_AlertBack(void* server, void* trooper, void* enemy, const game::Vector3& from,
+void Blind_AlertBack(void* server, uint32_t trooperId, void* enemy, const game::Vector3& from,
                      const game::Vector3& direction, float halfWidthCos, float range, bool eyeHit, int now);
 
 // --- BlindSurrender.cpp ---

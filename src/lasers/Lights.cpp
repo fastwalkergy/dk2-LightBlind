@@ -5,7 +5,6 @@
 #include <cmath>
 #include <iterator>
 #include <unordered_map>
-#include <unordered_set>
 
 #include "Lasers.h"
 #include "game/Game.h"
@@ -48,7 +47,8 @@ bool g_loggedFailure[kPartCount] = {};
 constexpr const char* kSwitchSoundTemplate = "dk2ml_vlasers_switch_sfx";
 Piece g_switchSound;
 bool g_switchSoundFailed = false;
-std::unordered_set<uint32_t> g_lightActive; // troopers whose physical light is currently active (not strobe phase)
+enum LightSoundState : uint8_t { kLightOff = 0, kLightSteady = 1, kLightStrobe = 2 };
+std::unordered_map<uint32_t, uint8_t> g_lightStates; // 0 off, 1 steady, 2 strobe
 
 void* Live(const Piece& piece)
 {
@@ -342,7 +342,7 @@ void Lights_Show(void* human, const LightStyle& style, const game::Vector3& from
 
     if (void* spot = Get(tracked, kSpot, true)) {
         ShowSpot(spot, style, from, aim, level);
-        Blind_Update(human, from, aim, style, strobing);
+        Blind_AddLight(human, from, aim, style, strobing);
     }
     if (void* glow = Get(tracked, kGlow, style.glow)) {
         if (style.glow) {
@@ -383,7 +383,7 @@ void Lights_Hide(void* human)
 void Lights_Remove(void* human)
 {
     if (human) {
-        g_lightActive.erase(game::Entity_Common_m_id(human));
+        g_lightStates.erase(game::Entity_Common_m_id(human));
     }
     if (g_lights.empty()) {
         return;
@@ -418,24 +418,35 @@ void Lights_MissionStart()
     std::fill(std::begin(g_createFailed), std::end(g_createFailed), false);
     g_switchSound = {};
     g_switchSoundFailed = false;
-    g_lightActive.clear();
+    g_lightStates.clear();
 }
 
-// The physical light becomes active/inactive once per switch (or once per automatic engagement strobe), never per
-// strobe flash. The click follows the actual light, including any Assault Shooting start-up delay.
-void Lights_NotifyActive(void* human, bool active)
+// The light's logical state: off, steady on, or strobe active. A change plays one click; strobe flashes do not.
+void Lights_NotifyActive(void* human, bool active, bool strobing)
 {
     if (!human) {
         return;
     }
-    uint32_t id = game::Entity_Common_m_id(human);
-    if (active) {
-        if (g_lightActive.insert(id).second) {
-            Lights_PlaySwitchSound();
-        }
-    } else if (g_lightActive.erase(id) != 0) {
-        Lights_PlaySwitchSound();
+    const uint32_t id = game::Entity_Common_m_id(human);
+    const uint8_t next = active ? (strobing ? kLightStrobe : kLightSteady) : kLightOff;
+    if (next == kLightOff && g_lightStates.empty()) {
+        return;
     }
+    auto found = g_lightStates.find(id);
+    const uint8_t previous = found != g_lightStates.end() ? found->second : kLightOff;
+    if (previous == next) {
+        return;
+    }
+    if (next == kLightOff) {
+        if (found != g_lightStates.end()) {
+            g_lightStates.erase(found);
+        }
+    } else if (found != g_lightStates.end()) {
+        found->second = next;
+    } else {
+        g_lightStates.emplace(id, next);
+    }
+    Lights_PlaySwitchSound();
 }
 
 // Client frame / main thread only (the hotkey and wheel-button handlers). The template's SoundEmitter is heard at full

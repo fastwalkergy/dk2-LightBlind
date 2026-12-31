@@ -88,9 +88,19 @@ uint32_t AimedEnemy(void* human)
     game::Vector3 eye{from.x, from.y + kEyeHeightM, from.z};
     game::Vector3 level{aim.x / aimLength, 0.0f, aim.z / aimLength};
     static const float minCos = std::cos(kAimConeDeg * kPi / 180.0f);
+    static const float minCos2 = minCos * minCos;
+    const float maxDist2 = kAimRangeM * kAimRangeM;
     uint32_t visionBlock = static_cast<uint32_t>(game::COL_VISION_BLOCK.Get());
-    uint32_t nearest = 0;
-    float nearestDistance = kAimRangeM;
+
+    struct Candidate {
+        void* enemy;
+        uint32_t id;
+        float dist2;
+    };
+    constexpr int kMaxCandidates = 64;
+    Candidate candidates[kMaxCandidates];
+    int candidateCount = 0;
+    bool overflow = false;
     game::EachHuman([&](void* enemy) {
         if (!IsType(enemy, game::HUMAN_BADGUY) || game::Entity_Common_m_health(enemy) <= 0 ||
             game::Human_Client_m_isSurrendered(enemy) || game::Entity_Client_m_bHiddenInFOW(enemy)) {
@@ -100,13 +110,64 @@ uint32_t AimedEnemy(void* human)
         const game::Vector3& to = game::Entity_Common_m_origin(enemy);
         float dx = to.x - from.x;
         float dz = to.z - from.z;
-        float distance = std::sqrt(dx * dx + dz * dz);
-        if (distance < 1e-3f || distance > nearestDistance || (dx * level.x + dz * level.z) / distance < minCos) {
+        float dist2 = dx * dx + dz * dz;
+        if (dist2 < 1e-6f || dist2 > maxDist2) {
+            return true;
+        }
+        float dot = dx * level.x + dz * level.z;
+        if (dot <= 0.0f || dot * dot < minCos2 * dist2) {
+            return true;
+        }
+        Candidate candidate{enemy, game::Entity_Common_m_id(enemy), dist2};
+        if (candidateCount < kMaxCandidates) {
+            candidates[candidateCount++] = candidate;
+        } else {
+            overflow = true;
+            int farthest = 0;
+            for (int i = 1; i < candidateCount; ++i) {
+                if (candidates[i].dist2 > candidates[farthest].dist2) {
+                    farthest = i;
+                }
+            }
+            if (dist2 < candidates[farthest].dist2) {
+                candidates[farthest] = candidate;
+            }
+        }
+        return true;
+    });
+
+    std::sort(candidates, candidates + candidateCount,
+              [](const Candidate& a, const Candidate& b) { return a.dist2 < b.dist2; });
+    for (int i = 0; i < candidateCount; ++i) {
+        if (game::GameCommon_HasLineOfSight(&eye, &level, 2.0f * kAimConeDeg, candidates[i].enemy, visionBlock, false)) {
+            return candidates[i].id;
+        }
+    }
+    if (!overflow) {
+        return 0;
+    }
+
+    uint32_t nearest = 0;
+    float nearestDist2 = maxDist2;
+    game::EachHuman([&](void* enemy) {
+        if (!IsType(enemy, game::HUMAN_BADGUY) || game::Entity_Common_m_health(enemy) <= 0 ||
+            game::Human_Client_m_isSurrendered(enemy) || game::Entity_Client_m_bHiddenInFOW(enemy)) {
+            return true;
+        }
+        const game::Vector3& to = game::Entity_Common_m_origin(enemy);
+        float dx = to.x - from.x;
+        float dz = to.z - from.z;
+        float dist2 = dx * dx + dz * dz;
+        if (dist2 < 1e-6f || dist2 >= nearestDist2) {
+            return true;
+        }
+        float dot = dx * level.x + dz * level.z;
+        if (dot <= 0.0f || dot * dot < minCos2 * dist2) {
             return true;
         }
         if (game::GameCommon_HasLineOfSight(&eye, &level, 2.0f * kAimConeDeg, enemy, visionBlock, false)) {
             nearest = game::Entity_Common_m_id(enemy);
-            nearestDistance = distance;
+            nearestDist2 = dist2;
         }
         return true;
     });
@@ -116,10 +177,9 @@ uint32_t AimedEnemy(void* human)
 bool AimSettled(void* human, int now, float settleS)
 {
     const int settleMs = static_cast<int>(settleS * 1000.0f);
-    const int checkMs = settleMs > 0 ? kAimCheckMs : 0;
+    const int checkMs = kAimCheckMs;
     auto found = g_aims.find(human);
-    if (checkMs > 0 && found != g_aims.end() && now >= found->second.checkedMs &&
-        now - found->second.checkedMs < checkMs) {
+    if (found != g_aims.end() && now >= found->second.checkedMs && now - found->second.checkedMs < checkMs) {
         if (found->second.enemy == 0) {
             return false;
         }
@@ -127,16 +187,13 @@ bool AimSettled(void* human, int now, float settleS)
     }
 
     uint32_t enemy = AimedEnemy(human);
+    const int staggerMs = static_cast<int>(game::Entity_Common_m_id(human) % 50u);
     if (enemy == 0) {
-        if (checkMs > 0) {
-            g_aims[human] = {0, now, now}; // cache "not aiming" for a short while
-        } else {
-            g_aims.erase(human);
-        }
+        g_aims[human] = {0, now, now - staggerMs};
         return false;
     }
     if (found == g_aims.end() || found->second.enemy != enemy || now < found->second.since) {
-        g_aims[human] = {enemy, now, now};
+        g_aims[human] = {enemy, now, now - staggerMs};
         return settleMs <= 0;
     }
     found->second.checkedMs = now;
@@ -240,11 +297,15 @@ bool Engagement_RandomStrobeOn(void* human, float minHz, float maxHz)
 int Engagement_EffectiveMode(void* human, int mode, bool engaging)
 {
     if (mode != kBehaviorAuto) {
-        g_autoModes.erase(human);
+        if (!g_autoModes.empty()) {
+            g_autoModes.erase(human);
+        }
         return mode;
     }
     if (!engaging) {
-        g_autoModes.erase(human);
+        if (!g_autoModes.empty()) {
+            g_autoModes.erase(human);
+        }
         return kBehaviorStrobe;
     }
     auto found = g_autoModes.find(human);

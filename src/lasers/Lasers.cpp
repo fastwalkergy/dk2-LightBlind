@@ -280,8 +280,8 @@ int UpdatePre(DK2ML_Regs* regs, void*)
     }
     const bool lightReady = LightDelay_Gate(human, lightRequested, nowMs);
     bool lightOn = lightReady && Shown(human, kLight, Guns_HasLight(human), engaging, behaviors, mode);
-    Lights_NotifyActive(human, lightRequested && lightReady);
     bool lightStrobing = engaging && behaviors.onLight && IsStrobeMode(mode);
+    Lights_NotifyActive(human, lightRequested && lightReady, lightStrobing);
     bool need = laserOn || lightOn;
     uint64_t state = (*night ? kWasNight : 0) | (*nvg ? kWasNvg : 0) | (laserOn ? kLaserOn : 0) |
                      (lightOn ? kLightOn : 0) | (lightStrobing ? kLightStrobing : 0);

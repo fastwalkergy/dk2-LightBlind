@@ -83,8 +83,8 @@ int ComputeDelayMs(void* human, uint32_t id)
 // "light should be active" state, not the strobe phase; a strobe keeps one activation and is not delayed per flash.
 bool LightDelay_Gate(void* human, bool requested, int nowMs)
 {
-    if (!human) {
-        return false;
+    if (!human || !g_settings.lightDelayBySkill) {
+        return human && requested;
     }
     const uint32_t id = game::Entity_Common_m_id(human);
     auto found = g_states.find(id);

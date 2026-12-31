@@ -205,7 +205,7 @@ void Lights_Hide(void* human);
 void Lights_Remove(void* human); // trooper dead or deleted
 void Lights_MissionStart();
 void Lights_PlaySwitchSound(); // the weapon light's toggle click (a one-shot runtime SoundEmitter)
-void Lights_NotifyActive(void* human, bool active); // clicks once when the physical light starts/stops
+void Lights_NotifyActive(void* human, bool active, bool strobing); // clicks once on off/steady/strobe state changes
 bool LightDelay_Gate(void* human, bool requested, int nowMs);
 void LightDelay_Forget(void* human);
 void LightDelay_MissionStart();
@@ -213,8 +213,9 @@ void LightDelay_MissionStart();
 // --- gameplay/Blind.cpp ---
 // Enemies facing the light's cone (and in its line of sight) get the game's own stun state, as from a flashbang.
 // Steady light: one dazzle per exposure. Engagement behavior's strobe: re-dazzles while it shines on the face.
-void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& aim, const LightStyle& style,
-                  bool strobing);
+void Blind_AddLight(void* human, const game::Vector3& from, const game::Vector3& aim, const LightStyle& style,
+                    bool strobing);
+void Blind_FlushFrame(); // processes the lights collected during this frame
 void Blind_Forget(void* human); // entity deleted: drop its exposure timestamps
 void Blind_MissionStart();
 bool Blind_SurrenderInit(const DK2ML_API* api); // hooks Human_Server::Die to clear surrender on death

@@ -665,6 +665,7 @@ void Toggle(int key, bool light)
 
 void OnFrame(const DK2ML_Event*, void*)
 {
+    Blind_FlushFrame();
     Blind_SoundTick();
     bool capture = Window_WantsInput();
     if (capture != g_capturing && dk2ml::CaptureInput(g_api, capture)) {

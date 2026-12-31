@@ -2,9 +2,10 @@
 // game's own stun state (Human_Server::CmdStun, the one a flashbang's StunEffect applies).
 // A steady light dazzles once per exposure (the enemy then squints and turns away); the Engagement behavior's Strobe
 // keeps re-dazzling, so a strobing light holds the enemy stunned while it shines on the eyes.
-// Client frame only: called from Lights_Show while the light is on; the enemy is found in Human_Client_typeList and its
-// server human by entity id. Voice lines live in BlindVoice.cpp, surrender in BlindSurrender.cpp, the back alert in
-// BlindAlertBack.cpp and the disabled panic fire in BlindPanic.cpp.
+// Client frame only: Lights_Show records active lights via Blind_AddLight, then Blind_FlushFrame processes them once
+// per frame; the enemy is found in Human_Client_typeList and its server human by entity id. Voice lines live in
+// BlindVoice.cpp, surrender in BlindSurrender.cpp, the back alert in BlindAlertBack.cpp and the disabled panic fire in
+// BlindPanic.cpp.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -26,6 +27,19 @@ int g_glanceWindowMs = 0; // start of the current glance budget window
 int g_glanceUsed = 0;     // glances applied in this window
 constexpr float kEyeConeScale = 0.6f;
 constexpr float kDirectPinPct = 50.0f;
+constexpr int kMaxBlindLights = 32;
+
+struct BlindLightSource {
+    uint32_t trooperId = 0;
+    game::Vector3 from{};
+    game::Vector3 direction{};
+    float rangeM = 0.0f;
+    float halfWidthCos = 0.0f;
+    float eyeHalfWidthCos = 0.0f;
+    bool strobing = false;
+};
+BlindLightSource g_frameLights[kMaxBlindLights];
+int g_frameLightCount = 0;
 
 // Counts the lights dazzling the same human in this frame; the array is fixed and tiny (no allocation).
 // At most 4 sources are kept: an extra source replaces the oldest slot.
@@ -131,6 +145,7 @@ void Blind_Forget(void* human)
 void Blind_MissionStart()
 {
     g_exposed.clear();
+    g_frameLightCount = 0;
     g_glanceWindowMs = 0;
     g_glanceUsed = 0;
     BlindVoice_MissionStart();
@@ -153,40 +168,73 @@ void Blind_LogStatus()
                    g_settings.blindTeammates && g_settings.blindGoggles ? " (wear goggles)" : "", stackPct);
 }
 
-void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& aim, const LightStyle& style,
-                  bool strobing)
+void Blind_AddLight(void* human, const game::Vector3& from, const game::Vector3& aim, const LightStyle& style,
+                    bool strobing)
 {
+    if (!human || game::Entity_Common_m_health(human) <= 0) {
+        return;
+    }
+    const int stunMs = static_cast<int>(g_settings.blindS * 1000.0f);
+    if (stunMs <= kMinStunMs || !BlindGame::CanStun()) {
+        return;
+    }
+    const float aimLength = std::sqrt(aim.x * aim.x + aim.y * aim.y + aim.z * aim.z);
+    if (aimLength < 1e-4f) {
+        return;
+    }
+    const uint32_t trooperId = game::Entity_Common_m_id(human);
+    int slot = -1;
+    for (int i = 0; i < g_frameLightCount; ++i) {
+        if (g_frameLights[i].trooperId == trooperId) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        if (g_frameLightCount >= kMaxBlindLights) {
+            return;
+        }
+        slot = g_frameLightCount++;
+    }
+    BlindLightSource& light = g_frameLights[slot];
+    light.trooperId = trooperId;
+    light.from = from;
+    light.direction = {aim.x / aimLength, aim.y / aimLength, aim.z / aimLength};
+    light.rangeM = style.rangeM;
+    const float halfWidthDeg = std::clamp(style.widthDeg, 1.0f, 179.0f) * 0.5f;
+    light.halfWidthCos = std::cos(halfWidthDeg * kPi / 180.0f);
+    light.eyeHalfWidthCos = std::cos(halfWidthDeg * kEyeConeScale * kPi / 180.0f);
+    light.strobing = strobing;
+}
+
+void Blind_FlushFrame()
+{
+    BlindLightSource lights[kMaxBlindLights];
+    const int lightCount = std::min(g_frameLightCount, kMaxBlindLights);
+    for (int i = 0; i < lightCount; ++i) {
+        lights[i] = g_frameLights[i];
+    }
+    g_frameLightCount = 0;
+    if (lightCount == 0 || !game::MissionRunning()) {
+        return;
+    }
     const int stunMs = static_cast<int>(g_settings.blindS * 1000.0f);
     if (stunMs <= kMinStunMs || !BlindGame::CanStun()) {
         return;
     }
     void* server = *BlindGame::g_pGameServer;
     void* client = *game::g_pGameClient;
-    if (!server || !client || game::Editing() || game::Entity_Common_m_health(human) <= 0) {
+    if (!server || !client || game::Editing()) {
         return;
     }
 
     const int now = game::GameCommon_m_gameTime(client);
     const int glanceMs = static_cast<int>(stunMs * GlanceFactor());
-    const float range = style.rangeM;
-    const float halfWidthDeg = std::clamp(style.widthDeg, 1.0f, 179.0f) * 0.5f;
-    const float halfWidthCos = std::cos(halfWidthDeg * kPi / 180.0f);
-    const float eyeHalfWidthCos = std::cos(halfWidthDeg * kEyeConeScale * kPi / 180.0f);
     const float faceCos = std::cos(std::clamp(g_settings.blindFaceConeDeg, 1.0f, 180.0f) * kPi / 180.0f);
     const float eyeHeightM = std::clamp(g_settings.blindEyeHeightM, 0.0f, 5.0f);
     const float bodyHeightM = std::clamp(g_settings.blindBodyHeightM, 0.0f, 5.0f);
     const float eyeRadiusM = std::clamp(g_settings.blindEyeRadiusM, 0.0f, 5.0f);
-    // The eye is within 5 m (the clamp above) of the origin: reject far or behind enemies before GetEyePos.
     const float prefilterMarginM = 5.0f + eyeRadiusM;
-    const float prefilterRangeM = range + prefilterMarginM;
-    game::Vector3 direction{aim.x, aim.y, aim.z};
-    float aimLength = std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
-    if (aimLength < 1e-4f) {
-        return;
-    }
-    direction.x /= aimLength;
-    direction.y /= aimLength;
-    direction.z /= aimLength;
     const uint32_t visionBlock = static_cast<uint32_t>(game::COL_VISION_BLOCK.Get());
 
     const int glanceWindowMs = static_cast<int>(std::clamp(g_settings.blindGlanceWindowS, 0.0f, 10.0f) * 1000.0f);
@@ -196,10 +244,16 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
     }
     const int exposureGapMs = static_cast<int>(std::clamp(g_settings.blindSteadyGapS, 0.0f, 10.0f) * 1000.0f);
     const int minIntervalMs = static_cast<int>(std::clamp(g_settings.blindMinIntervalS, 0.0f, 10.0f) * 1000.0f);
-    // While a target is already lit (adapted or inside the strobe refresh), LOS only needs an occasional recheck.
     const int losRecheckMs = std::clamp(exposureGapMs / 2, 20, 150);
     const float stackPct = std::clamp(g_settings.blindStackPct, 0.0f, 100.0f);
-    const uint32_t trooperId = game::Entity_Common_m_id(human);
+
+    struct TargetHit {
+        int lightIndex;
+        int appliedMs;
+        float distance;
+        float lateral2;
+        bool glance;
+    };
 
     game::EachHuman([&](void* enemy) {
         const bool isEnemy = IsType(enemy, game::HUMAN_BADGUY);
@@ -207,118 +261,170 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
         if (!isEnemy && !isFriend) {
             return true;
         }
+        const uint32_t id = game::Entity_Common_m_id(enemy);
         if (game::Entity_Common_m_health(enemy) <= 0) {
-            g_exposed.erase(game::Entity_Common_m_id(enemy));
+            g_exposed.erase(id);
             return true;
         }
-        if (enemy == human || game::Human_Client_m_isSurrendered(enemy)) {
+        if (game::Human_Client_m_isSurrendered(enemy)) {
             return true;
         }
         if (isFriend && !g_settings.blindTeammates) {
-            return true; // like the flashbang (friendlyFire off): the light only blinds enemies by default
+            return true;
         }
 
         const game::Vector3& origin = game::Entity_Common_m_origin(enemy);
-        game::Vector3 toOrigin{origin.x - from.x, origin.y - from.y, origin.z - from.z};
-        float originAlong = toOrigin.x * direction.x + toOrigin.y * direction.y + toOrigin.z * direction.z;
-        float originDistSq = toOrigin.x * toOrigin.x + toOrigin.y * toOrigin.y + toOrigin.z * toOrigin.z;
-        if (originAlong < -prefilterMarginM || originDistSq > prefilterRangeM * prefilterRangeM) {
+        bool mayBeHit = false;
+        for (int i = 0; i < lightCount; ++i) {
+            const BlindLightSource& light = lights[i];
+            if (light.trooperId == id) {
+                continue;
+            }
+            game::Vector3 toOrigin{origin.x - light.from.x, origin.y - light.from.y, origin.z - light.from.z};
+            const float along = toOrigin.x * light.direction.x + toOrigin.y * light.direction.y +
+                                toOrigin.z * light.direction.z;
+            const float distSq = toOrigin.x * toOrigin.x + toOrigin.y * toOrigin.y + toOrigin.z * toOrigin.z;
+            const float prefRange = light.rangeM + prefilterMarginM;
+            if (along >= -prefilterMarginM && distSq <= prefRange * prefRange) {
+                mayBeHit = true;
+                break;
+            }
+        }
+        if (!mayBeHit) {
             return true;
         }
 
         game::Vector3 eye{origin.x, origin.y + eyeHeightM, origin.z};
         game::Vector3 look{};
         if (BlindGame::GetEyePos) {
-            BlindGame::GetEyePos(enemy, &eye, &look); // fills both even when it returns false
+            BlindGame::GetEyePos(enemy, &eye, &look);
         }
 
-        game::Vector3 toEye{eye.x - from.x, eye.y - from.y, eye.z - from.z};
-        float along = toEye.x * direction.x + toEye.y * direction.y + toEye.z * direction.z;
-        float distance = std::sqrt(toEye.x * toEye.x + toEye.y * toEye.y + toEye.z * toEye.z);
-        if (along <= 0.0f || distance > range) {
+        TargetHit hits[kMaxBlindLights];
+        int hitCount = 0;
+        for (int i = 0; i < lightCount; ++i) {
+            const BlindLightSource& light = lights[i];
+            if (light.trooperId == id) {
+                continue;
+            }
+            game::Vector3 toEye{eye.x - light.from.x, eye.y - light.from.y, eye.z - light.from.z};
+            const float along = toEye.x * light.direction.x + toEye.y * light.direction.y + toEye.z * light.direction.z;
+            const float distSq = toEye.x * toEye.x + toEye.y * toEye.y + toEye.z * toEye.z;
+            if (along <= 0.0f) {
+                continue;
+            }
+            const float distance = std::sqrt(distSq);
+            if (distance > light.rangeM) {
+                continue;
+            }
+            const float lateral2 = distSq - along * along;
+            const bool eyeInCone = along / distance >= light.eyeHalfWidthCos;
+            const bool eyeHit = eyeInCone || lateral2 <= eyeRadiusM * eyeRadiusM;
+            if (!LooksAtLight(enemy, light.from.x - eye.x, light.from.z - eye.z, faceCos)) {
+                if (isEnemy && g_settings.blindBackAlert) {
+                    Blind_AlertBack(server, light.trooperId, enemy, light.from, light.direction, light.halfWidthCos,
+                                    light.rangeM, eyeHit, now);
+                }
+                continue;
+            }
+            bool glance = false;
+            if (!eyeHit) {
+                if (!light.strobing || glanceMs <= kMinStunMs) {
+                    continue;
+                }
+                game::Vector3 toChest{origin.x - light.from.x, origin.y + bodyHeightM - light.from.y,
+                                      origin.z - light.from.z};
+                const float chestLength =
+                    std::sqrt(toChest.x * toChest.x + toChest.y * toChest.y + toChest.z * toChest.z);
+                if (chestLength < 1e-3f ||
+                    (toChest.x * light.direction.x + toChest.y * light.direction.y + toChest.z * light.direction.z) /
+                            chestLength <
+                        light.halfWidthCos) {
+                    continue;
+                }
+                glance = true;
+            }
+            int appliedMs = static_cast<int>((glance ? glanceMs : stunMs) * DistanceFalloff(distance, light.rangeM));
+            if (appliedMs <= kMinStunMs) {
+                appliedMs = kMinStunMs + 1;
+            }
+            if (isFriend && g_settings.blindGoggles) {
+                if (glance) {
+                    continue;
+                }
+                appliedMs = std::max(appliedMs / 2, kMinStunMs + 1);
+            }
+            hits[hitCount++] = {i, appliedMs, distance, lateral2, glance};
+        }
+        if (hitCount == 0) {
             return true;
         }
-        float lateral2 = toEye.x * toEye.x + toEye.y * toEye.y + toEye.z * toEye.z - along * along;
-        // Direct eye hit: the eye is inside the inner light cone (or the beam axis passes within the tolerance).
-        const bool eyeInCone = along / distance >= eyeHalfWidthCos;
-        const bool eyeHit = eyeInCone || lateral2 <= eyeRadiusM * eyeRadiusM;
-        if (!LooksAtLight(enemy, from.x - eye.x, from.z - eye.z, faceCos)) {
-            if (isEnemy && g_settings.blindBackAlert) {
-                Blind_AlertBack(server, human, enemy, from, direction, halfWidthCos, range, eyeHit, now);
-            }
-            return true; // back or far side to the light: no dazzle
-        }
-        // 余光: the beam misses the eyes, but the strobe's light is in view and the body is inside the cone.
-        bool glance = false;
-        if (!eyeHit) {
-            if (!strobing || glanceMs <= kMinStunMs) {
-                return true;
-            }
-            game::Vector3 toChest{origin.x - from.x, origin.y + bodyHeightM - from.y, origin.z - from.z};
-            float chestLength =
-                std::sqrt(toChest.x * toChest.x + toChest.y * toChest.y + toChest.z * toChest.z);
-            if (chestLength < 1e-3f ||
-                (toChest.x * direction.x + toChest.y * direction.y + toChest.z * direction.z) / chestLength <
-                    halfWidthCos) {
-                return true; // the light doesn't cover the body either
-            }
-            glance = true;
-        }
-        int appliedMs = static_cast<int>((glance ? glanceMs : stunMs) * DistanceFalloff(distance, range));
-        if (appliedMs <= kMinStunMs) {
-            appliedMs = kMinStunMs + 1;
-        }
-        // Goggles (self-made; the game has no eyewear item or flash protection trait): teammates ignore glances
-        // and take half the time from a direct eye hit.
-        if (isFriend && g_settings.blindGoggles) {
-            if (glance) {
-                return true;
-            }
-            appliedMs = std::max(appliedMs / 2, kMinStunMs + 1);
-        }
-        if (glance && g_settings.blindGlanceMax > 0 && g_glanceUsed >= g_settings.blindGlanceMax) {
-            return true; // this flash's glance budget is used up
-        }
 
-        const uint32_t id = game::Entity_Common_m_id(enemy);
         Exposed& exposed = g_exposed[id];
-        // Track this light while it covers the target (also in the refresh/adapted frames) so extra lights stack.
-        const int activeLights = RecordLightHit(exposed, trooperId, now);
-        const float stackMul = std::clamp(1.0f + static_cast<float>(activeLights - 1) * stackPct / 100.0f, 1.0f, 3.0f);
-        const int boostedMs = static_cast<int>(appliedMs * stackMul);
         const bool newExposure = now < exposed.lastLitMs || now - exposed.lastLitMs > exposureGapMs;
-        const int appliedRefreshMs = std::max(boostedMs / 2, minIntervalMs);
-        const bool inRefresh = strobing && now >= exposed.lastStunMs && now - exposed.lastStunMs < appliedRefreshMs;
-        const bool adapted = !strobing && !newExposure;
-        // Another trooper's light already stunned this target in this very frame: apply the stacked duration now.
-        const bool stackApply = stackMul > 1.0f && activeLights > 1 && exposed.lastStunMs == now;
-        game::Vector3 toEyeDirection{toEye.x / distance, toEye.y / distance, toEye.z / distance};
-        if (!stackApply && (inRefresh || adapted)) {
-            // Already exposed: keep the exposure fresh without a LOS raycast every frame, but recheck it now and
-            // then so a target behind a wall stops counting as lit.
-            if (now >= exposed.lastLosCheckMs && now - exposed.lastLosCheckMs < losRecheckMs) {
-                exposed.lastLitMs = now;
-                return true;
+        const bool useCachedLos =
+            !newExposure && now >= exposed.lastLosCheckMs && now - exposed.lastLosCheckMs < losRecheckMs;
+        if (!useCachedLos) {
+            int kept = 0;
+            for (int i = 0; i < hitCount; ++i) {
+                const TargetHit& hit = hits[i];
+                const BlindLightSource& light = lights[hit.lightIndex];
+                game::Vector3 toEyeDir{(eye.x - light.from.x) / hit.distance, (eye.y - light.from.y) / hit.distance,
+                                       (eye.z - light.from.z) / hit.distance};
+                if (game::GameCommon_HasLineOfSight(&light.from, &toEyeDir, kLosFovDeg, enemy, visionBlock, false)) {
+                    hits[kept++] = hit;
+                }
             }
-            if (!game::GameCommon_HasLineOfSight(&from, &toEyeDirection, kLosFovDeg, enemy, visionBlock, false)) {
+            hitCount = kept;
+            if (hitCount == 0) {
                 return true;
             }
             exposed.lastLosCheckMs = now;
+        }
+
+        bool anyDirect = false;
+        bool anyStrobe = false;
+        for (int i = 0; i < hitCount; ++i) {
+            if (!hits[i].glance) {
+                anyDirect = true;
+            }
+            if (lights[hits[i].lightIndex].strobing) {
+                anyStrobe = true;
+            }
+        }
+        const bool glance = !anyDirect;
+        if (glance && g_settings.blindGlanceMax > 0 && g_glanceUsed >= g_settings.blindGlanceMax) {
+            return true;
+        }
+        int best = 0;
+        for (int i = 1; i < hitCount; ++i) {
+            const bool betterType = !hits[i].glance && hits[best].glance;
+            if (betterType || (hits[i].glance == hits[best].glance && hits[i].appliedMs > hits[best].appliedMs)) {
+                best = i;
+            }
+        }
+
+        int activeLights = 0;
+        for (int i = 0; i < hitCount; ++i) {
+            activeLights = RecordLightHit(exposed, lights[hits[i].lightIndex].trooperId, now);
+        }
+        const float stackMul =
+            std::clamp(1.0f + static_cast<float>(activeLights - 1) * stackPct / 100.0f, 1.0f, 3.0f);
+        const int boostedMs = static_cast<int>(hits[best].appliedMs * stackMul);
+        const int appliedRefreshMs = std::max(boostedMs / 2, minIntervalMs);
+        const bool inRefresh = anyStrobe && now >= exposed.lastStunMs && now - exposed.lastStunMs < appliedRefreshMs;
+        const bool adapted = !anyStrobe && !newExposure;
+        if (inRefresh || adapted) {
             exposed.lastLitMs = now;
             return true;
         }
-        if (!stackApply &&
-            !game::GameCommon_HasLineOfSight(&from, &toEyeDirection, kLosFovDeg, enemy, visionBlock, false)) {
-            return true;
-        }
-        exposed.lastLosCheckMs = now;
         exposed.lastLitMs = now;
 
         void* serverHuman = BlindGame::GetEntityHuman(server, id);
         if (!serverHuman) {
             return true;
         }
-        // Panic fire is disabled: the PDB-only prototype lives in BlindPanic.cpp but is not wired in.
+        const BlindLightSource& source = lights[hits[best].lightIndex];
         const bool shouted = newExposure && BlindRollChance(g_settings.blindShout) &&
                              Blind_PlayVoice(BlindVoicePool::Cries, exposed, now, id);
         if (newExposure) {
@@ -332,20 +438,19 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
             Blind_SurrenderAfterDazzle(enemy, serverHuman, id, newExposure);
         }
         exposed.lastStunMs = now;
-        if (glance && !stackApply) {
+        if (glance) {
             ++g_glanceUsed;
         }
-        if (stackApply && (now < exposed.lastStackLogMs || now - exposed.lastStackLogMs > exposureGapMs)) {
+        if (activeLights > 1 && (now < exposed.lastStackLogMs || now - exposed.lastStackLogMs > exposureGapMs)) {
             DebugLog("blind: %u hit by %d lights, stunned %.2f s (x%.2f)", id, activeLights,
                            boostedMs / 1000.0f, stackMul);
             exposed.lastStackLogMs = now;
         }
-        // One line per new exposure: strobe refreshes would otherwise log repeatedly for the same target.
         if (newExposure) {
             DebugLog("blind: trooper %u stunned %s %u for %.2f s (%.1f m, %s; eye offset %.2f m, %s%s%s; %d lights x%.2f)",
-                           trooperId, isEnemy ? "enemy" : "teammate", id,
-                           boostedMs / 1000.0f, distance, strobing ? "strobe" : "steady",
-                           std::sqrt(std::max(lateral2, 0.0f)), glance ? "glance" : "eye",
+                           source.trooperId, isEnemy ? "enemy" : "teammate", id,
+                           boostedMs / 1000.0f, hits[best].distance, source.strobing ? "strobe" : "steady",
+                           std::sqrt(std::max(hits[best].lateral2, 0.0f)), glance ? "glance" : "eye",
                            shouted ? ", shouted" : "",
                            BlindGame::CmdPinned && exposed.pinThisExposure ? ", pinned" : "", activeLights, stackMul);
         }

@@ -31,7 +31,7 @@ constexpr int kEventEquip = 7;       // AI::eEventSubtype::ST_EQUIPMENT
 
 } // namespace
 
-void Blind_AlertBack(void* server, void* trooper, void* enemy, const game::Vector3& from,
+void Blind_AlertBack(void* server, uint32_t trooperId, void* enemy, const game::Vector3& from,
                      const game::Vector3& direction, float halfWidthCos, float range, bool eyeHit, int now)
 {
     if (!BlindGame::CanAlertBack()) {
@@ -67,8 +67,8 @@ void Blind_AlertBack(void* server, void* trooper, void* enemy, const game::Vecto
     AwarenessEvent event{};
     event.type = kEventHearCombat;
     event.subType = kEventEquip;
-    event.emitterId = game::Entity_Common_m_id(trooper);
-    event.emitter = BlindGame::GetEntityHuman(server, event.emitterId);
+    event.emitterId = trooperId;
+    event.emitter = BlindGame::GetEntityHuman(server, trooperId);
     event.location = from;
     BlindGame::BrainAddEvent(brain, &event);
     // Only a delivered alert counts as exposure: a blocked attempt is retried next frame instead of hiding the enemy
@@ -76,6 +76,6 @@ void Blind_AlertBack(void* server, void* trooper, void* enemy, const game::Vecto
     exposed.lastBackMs = now;
     const bool shouted = BlindRollChance(g_settings.blindBackShout) &&
                          Blind_PlayVoice(BlindVoicePool::BackShouts, exposed, now, id);
-    DebugLog("blind: enemy %u alerted from behind by trooper %u%s", id, event.emitterId,
+    DebugLog("blind: enemy %u alerted from behind by trooper %u%s", id, trooperId,
                    shouted ? ", shouted" : "");
 }

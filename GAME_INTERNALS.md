@@ -110,7 +110,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 
 ## 当前致盲判定与行为
 
-`Blind_Update` 在客户端帧从 `Lights_Show` 调用，遍历 `Human_Client_typeList`：
+`Lights_Show` 每帧用 `Blind_AddLight` 缓存当前亮着的灯，`OnFrame` 调用 `Blind_FlushFrame` 每帧统一处理一次；`EachHuman` 和 `GetEyePos` 每个目标每帧只执行一次，同一个目标的多盏灯合并为一次眩晕/压制/投降判定。
 
 - 只处理 `HUMAN_BADGUY` / `HUMAN_GOODGUY`，排除死亡、自身、已投降目标；队友默认不致盲。
 - 视线用 `GameCommon::HasLineOfSight(origin, dir, fovDeg=120, enemy, COL_VISION_BLOCK, false)` 检查。
@@ -167,8 +167,8 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 - 普通频闪：`period = uint32(1000 / strobeHz)`；`period < 2ms` 时视为常亮；`phase = (nowMs + entityId * 137) % period`；`phase < period / 2` 时点亮，占空比 50%。`strobeHz` 设置范围 2..15 Hz。
 - 随机频闪：先将 `minHz = max(minHz, 1)`、`maxHz = max(maxHz, minHz)`；若 `maxHz > 30` 则 `maxHz = 30` 并把 `minHz` 压到不超过 30。每个周期 `cycle` 用确定性哈希计算：`h = Hash32(id * 2654435761u ^ Hash32(cycle + 1))`，`t = (h & 0xFFFF) / 65535.0`，`hz = minHz + (maxHz - minHz) * t`，`period = max(int(1000 / hz), 2)`；`phase < period / 2` 时点亮，占空比 50%。周期结束递增 `cycle`；暂停或回放跳变超过 5000ms 时重置 `cycle = 0`；完全不使用运行期随机数，重放按实体 ID 和周期号可复现。默认随机范围 `14~18 Hz`，设置范围 `4~30 Hz`。其中 `Hash32(x)` 为 `x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;`（32 位溢出运算）。
 - Auto 模式：每次交战开始时用独立 `mt19937 g_autoRng`（`random_device` 种子）取 `g_autoRng() & 1`：结果为 1 选随机频闪，为 0 选普通频闪；选择按 `Human_Client` 缓存到本次交战结束/脱战，再交战时重新随机；非 Auto 模式或脱战会清除缓存。因此 Auto 是 50/50 权重，不是按敌人数量或状态动态决定，且不同运行不保证复现。
-- 交战触发：`engageOnAim` 时搜索前方 25m、±10°、LOS 视角 20°、眼高 1.8m 内最近的可见敌人；同一敌人保持 `aimSettleS * 1000` 毫秒后触发；开火或瞄准触发后保持 `holdS * 1000` 毫秒；瞄准扫描最多每 100ms 一次；破拆霰弹门不触发开火事件。
-- 交付给 `Blind_Update` 的频闪状态与 `Lights` 的物理开关状态分离：频闪只是渲染相位；开关提示音只在灯光整体开始/结束激活时播放一次。
+- 交战触发：`engageOnAim` 时搜索前方 25m、±10°、LOS 视角 20°、眼高 1.8m 内最近的可见敌人；先收集锥内候选并按距离从近到远做 LOS，找到最近可见目标即停止；同一敌人保持 `aimSettleS * 1000` 毫秒后触发；开火或瞄准触发后保持 `holdS * 1000` 毫秒；瞄准扫描最多每 100ms 一次，各队员按实体 ID 错开首次检测相位；`aimSettleS = 0` 仍保留 100ms 节流；破拆霰弹门不触发开火事件。
+- 交付给 `Blind_AddLight` / `Blind_FlushFrame` 的频闪状态与 `Lights` 的物理开关状态分离：频闪只是渲染相位；开关提示音在逻辑状态（关闭 / 常亮 / 频闪）切换时播放一次，频闪内部明暗帧不重复播放；常亮切到频闪也会播放一次。
 
 ### 随机数、概率与语音规则
 
