@@ -25,6 +25,7 @@ add_library(${PROJECT_NAME} SHARED
     src/lasers/Engagement.cpp
     src/lasers/Guns.cpp
     src/lasers/Lasers.cpp
+    src/lasers/LightDelay.cpp
     src/lasers/Lights.cpp
     src/lasers/Units.cpp
     src/ui/MenuButton.cpp

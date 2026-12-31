@@ -48,7 +48,7 @@ bool g_loggedFailure[kPartCount] = {};
 constexpr const char* kSwitchSoundTemplate = "dk2ml_vlasers_switch_sfx";
 Piece g_switchSound;
 bool g_switchSoundFailed = false;
-std::unordered_set<uint32_t> g_autoStrobe; // troopers whose engagement strobe is currently running
+std::unordered_set<uint32_t> g_lightActive; // troopers whose physical light is currently active (not strobe phase)
 
 void* Live(const Piece& piece)
 {
@@ -313,6 +313,7 @@ int DestructorPre(DK2ML_Regs* regs, void*)
 {
     void* human = dk2ml::Arg<void*>(regs, 0);
     Lights_Remove(human);
+    LightDelay_Forget(human);
     Engagement_Forget(human);
     Blind_Forget(human);
     return DK2ML_CALL_ORIGINAL;
@@ -382,7 +383,7 @@ void Lights_Hide(void* human)
 void Lights_Remove(void* human)
 {
     if (human) {
-        g_autoStrobe.erase(game::Entity_Common_m_id(human));
+        g_lightActive.erase(game::Entity_Common_m_id(human));
     }
     if (g_lights.empty()) {
         return;
@@ -417,21 +418,22 @@ void Lights_MissionStart()
     std::fill(std::begin(g_createFailed), std::end(g_createFailed), false);
     g_switchSound = {};
     g_switchSoundFailed = false;
-    g_autoStrobe.clear();
+    g_lightActive.clear();
 }
 
-// The Engagement behavior's automatic strobe: click once when it starts and once when it stops, never per flash.
-void Lights_AutoStrobe(void* human, bool strobing)
+// The physical light becomes active/inactive once per switch (or once per automatic engagement strobe), never per
+// strobe flash. The click follows the actual light, including any Assault Shooting start-up delay.
+void Lights_NotifyActive(void* human, bool active)
 {
     if (!human) {
         return;
     }
     uint32_t id = game::Entity_Common_m_id(human);
-    if (strobing) {
-        if (g_autoStrobe.insert(id).second) {
+    if (active) {
+        if (g_lightActive.insert(id).second) {
             Lights_PlaySwitchSound();
         }
-    } else if (g_autoStrobe.erase(id) != 0) {
+    } else if (g_lightActive.erase(id) != 0) {
         Lights_PlaySwitchSound();
     }
 }

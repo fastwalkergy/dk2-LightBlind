@@ -29,7 +29,8 @@ Door Kickers 2 模组：**era's Lights and Lasers** 的 Light Blind 改版——
 - **喊叫**：只在新暴露/新致盲时判定，正面默认 25%、背身惊动默认 45%，分别从两段、三段语音中随机且不连续重复；全局至少间隔 2.5 秒、同一敌人至少间隔 8 秒；敌人死亡时声音立即停止
 - **队友致盲与护目镜**：默认只致盲敌人；开启队友致盲后，队友可佩戴护目镜，免疫余光且直射眼睛时长减半
 - **逮捕目标投降**：HVT 等可逮捕目标被灯光致盲后会立即停止战斗并原地切换到待逮捕状态，可直接下达逮捕，不必近战；普通敌人每次新暴露有极小概率（默认 2%，可调，0 = 关闭）同样投降并停在原地
-- **音效**：灯光开关（快捷键/按钮）以及交战自动爆闪的开始与结束时播放开关提示音；持续频闪不重复播放
+- **音效**：灯光实际开启/关闭时以及交战自动爆闪开始与结束时播放开关提示音；持续频闪不重复播放
+- **开灯响应速度**：战术灯从按下到实际亮起有短暂启动延迟，由队员的突击射击（Assault Shooting）天赋与军衔决定，天赋/军衔越高开灯越快（默认 0.30–0.08 秒，可调或关闭）；每名队员的延迟在任务开始时计算一次并缓存
 
 默认致盲时长 1.5 秒，将「灯光致盲 / Light blinds」设为 0 可关闭全部致盲效果。其余参数（余光比例、朝向角、眼睛命中半径、距离衰减、喊叫、背身惊动、多灯叠加加成、普通敌人致盲投降概率等）均可在 Modloader 设置中调整。
 
@@ -74,7 +75,8 @@ Shine a tactical light into an enemy's eyes and it applies the game's own flashb
 - **Shout**: rolled only on a new exposure / new blind; 25% by default when dazzled and 45% when alerted by a light on the turned back, picked at random without immediate repeats from two blind cries / three shouts; global cooldown 2.5 s, 8 s per enemy; the voice stops as soon as the enemy dies
 - **Teammates & goggles**: enemies only by default; when teammate blinding is enabled, teammates can wear goggles to ignore glances and take half the time from a direct eye hit
 - **Arrest targets surrender**: an arrest target (HVT) dazzled by the light immediately stops fighting and switches to a stationary arrest-ready state, so it can be arrested without melee; regular enemies have a small chance (2% by default, adjustable, 0 = off) to surrender and stay in place on each new exposure
-- **Sound**: a switch click plays when a light is turned on/off (hotkey/button) and when the automatic engagement strobe starts and stops; continuous strobing stays silent
+- **Sound**: a switch click plays when the physical light turns on/off and when the automatic engagement strobe starts and stops; continuous strobing stays silent
+- **Light switch response**: tactical lights take a brief moment to switch on, based on the trooper's Assault Shooting innate ability and rank: higher skill/rank switches faster (0.30–0.08 s by default, adjustable or off); each trooper's delay is computed once and cached at mission start
 
 Blinding lasts 1.5 s by default; set **Light blinds** to 0 to turn it off. Glance share, facing cone, eye-hit radius, distance falloff, shouts, back-lit alert, multi-light stacking bonus, regular-enemy surrender chance and more are all adjustable in the Modloader settings.
 

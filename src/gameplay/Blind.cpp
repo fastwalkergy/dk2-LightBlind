@@ -24,6 +24,8 @@ namespace {
 std::mt19937 g_rng{std::random_device{}()};
 int g_glanceWindowMs = 0; // start of the current glance budget window
 int g_glanceUsed = 0;     // glances applied in this window
+constexpr float kEyeConeScale = 0.6f;
+constexpr float kDirectPinPct = 50.0f;
 
 // Counts the lights dazzling the same human in this frame; the array is fixed and tiny (no allocation).
 // At most 4 sources are kept: an extra source replaces the oldest slot.
@@ -167,7 +169,9 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
     const int now = game::GameCommon_m_gameTime(client);
     const int glanceMs = static_cast<int>(stunMs * GlanceFactor());
     const float range = style.rangeM;
-    const float halfWidthCos = std::cos(std::clamp(style.widthDeg, 1.0f, 179.0f) * 0.5f * kPi / 180.0f);
+    const float halfWidthDeg = std::clamp(style.widthDeg, 1.0f, 179.0f) * 0.5f;
+    const float halfWidthCos = std::cos(halfWidthDeg * kPi / 180.0f);
+    const float eyeHalfWidthCos = std::cos(halfWidthDeg * kEyeConeScale * kPi / 180.0f);
     const float faceCos = std::cos(std::clamp(g_settings.blindFaceConeDeg, 1.0f, 180.0f) * kPi / 180.0f);
     const float eyeHeightM = std::clamp(g_settings.blindEyeHeightM, 0.0f, 5.0f);
     const float bodyHeightM = std::clamp(g_settings.blindBodyHeightM, 0.0f, 5.0f);
@@ -235,8 +239,8 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
             return true;
         }
         float lateral2 = toEye.x * toEye.x + toEye.y * toEye.y + toEye.z * toEye.z - along * along;
-        // Direct eye hit: the eye is inside the light cone (or the beam axis passes within the small tolerance).
-        const bool eyeInCone = along / distance >= halfWidthCos;
+        // Direct eye hit: the eye is inside the inner light cone (or the beam axis passes within the tolerance).
+        const bool eyeInCone = along / distance >= eyeHalfWidthCos;
         const bool eyeHit = eyeInCone || lateral2 <= eyeRadiusM * eyeRadiusM;
         if (!LooksAtLight(enemy, from.x - eye.x, from.z - eye.z, faceCos)) {
             if (isEnemy && g_settings.blindBackAlert) {
@@ -317,9 +321,12 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
         // Panic fire is disabled: the PDB-only prototype lives in BlindPanic.cpp but is not wired in.
         const bool shouted = newExposure && BlindRollChance(g_settings.blindShout) &&
                              Blind_PlayVoice(BlindVoicePool::Cries, exposed, now, id);
+        if (newExposure) {
+            exposed.pinThisExposure = !isEnemy || (!glance && BlindRollChance(kDirectPinPct));
+        }
         BlindGame::CmdStun(serverHuman, boostedMs);
-        if (BlindGame::CmdPinned) {
-            BlindGame::CmdPinned(serverHuman); // pinned-down state on top of the stun
+        if (BlindGame::CmdPinned && exposed.pinThisExposure) {
+            BlindGame::CmdPinned(serverHuman);
         }
         if (isEnemy) {
             Blind_SurrenderAfterDazzle(enemy, serverHuman, id, newExposure);
@@ -339,7 +346,8 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
                            trooperId, isEnemy ? "enemy" : "teammate", id,
                            boostedMs / 1000.0f, distance, strobing ? "strobe" : "steady",
                            std::sqrt(std::max(lateral2, 0.0f)), glance ? "glance" : "eye",
-                           shouted ? ", shouted" : "", BlindGame::CmdPinned ? ", pinned" : "", activeLights, stackMul);
+                           shouted ? ", shouted" : "",
+                           BlindGame::CmdPinned && exposed.pinThisExposure ? ", pinned" : "", activeLights, stackMul);
         }
         return true;
     });

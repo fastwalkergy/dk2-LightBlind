@@ -381,6 +381,15 @@ bool DrawLightsTab()
 
     BeginSection("Tactical lights");
     changed |= imgui::Checkbox("Walls block the lights (costs some performance)", &s.lightShadows);
+    changed |= imgui::Checkbox("Assault-based light delay", &s.lightDelayBySkill);
+    if (s.lightDelayBySkill) {
+        changed |= Slider("Slowest light-on delay", &s.lightDelaySlowS, kLightDelayRange, "%.2f s");
+        changed |= Slider("Fastest light-on delay", &s.lightDelayFastS, kLightDelayRange, "%.2f s");
+        if (s.lightDelayFastS > s.lightDelaySlowS) {
+            std::swap(s.lightDelaySlowS, s.lightDelayFastS);
+            changed = true;
+        }
+    }
     EndSection();
     BeginSection("Light position (guns without their own)");
     changed |= DrawPosition("light", "Behind muzzle", &s.lightHeightCm, &s.lightBackCm, &s.lightSideCm);

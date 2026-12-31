@@ -215,6 +215,7 @@ void ResetMissionState()
     }
     Units_Clear();
     Lights_MissionStart();
+    LightDelay_MissionStart();
     Blind_MissionStart();
     Engagement_MissionStart();
 }
@@ -253,6 +254,12 @@ void LoadSettings()
         s.lightAtStart = ReadInt(L"lightAtStart", s.lightAtStart) != 0;
         s.irLaserAtStart = ReadInt(L"irLaserAtStart", s.irLaserAtStart) != 0;
         s.lightShadows = ReadInt(L"lightShadows", s.lightShadows) != 0;
+        s.lightDelayBySkill = ReadInt(L"lightDelayBySkill", s.lightDelayBySkill) != 0;
+        s.lightDelaySlowS = ReadFloat(L"lightDelaySlowS", s.lightDelaySlowS, kLightDelayRange);
+        s.lightDelayFastS = ReadFloat(L"lightDelayFastS", s.lightDelayFastS, kLightDelayRange);
+        if (s.lightDelayFastS > s.lightDelaySlowS) {
+            std::swap(s.lightDelaySlowS, s.lightDelayFastS);
+        }
         s.lightHeightCm = ReadFloat(L"lightHeightCm", s.lightHeightCm, kHeightRange);
         s.lightBackCm = ReadFloat(L"lightBackCm", s.lightBackCm, kBackRange);
         s.lightSideCm = ReadFloat(L"lightSideCm", s.lightSideCm, kSideRange);
@@ -490,6 +497,15 @@ void AddOptions()
               "Lights cast shadows, so they don't shine through walls. Costs some performance on maps with many "
               "shadowed lights",
               &g_settings.lightShadows);
+    AddOption(DK2ML_OPTION_BOOL, "Assault-based light delay",
+              "Tactical lights take a moment to switch on; higher Assault Shooting skill and rank make it faster",
+              &g_settings.lightDelayBySkill);
+    AddOption(DK2ML_OPTION_FLOAT, "Slowest light-on delay",
+              "Light-on delay for the lowest Assault Shooting skill (0 = instant)",
+              &g_settings.lightDelaySlowS, kLightDelayRange.min, kLightDelayRange.max, "%.2f s");
+    AddOption(DK2ML_OPTION_FLOAT, "Fastest light-on delay",
+              "Light-on delay for the highest Assault Shooting skill (0 = instant)",
+              &g_settings.lightDelayFastS, kLightDelayRange.min, kLightDelayRange.max, "%.2f s");
     AddOption(DK2ML_OPTION_FLOAT, "Light above / below barrel",
               "Raises or lowers the light: up is positive, down negative. For guns without their own light position "
               "(set per gun in the Esc menu's window)",
@@ -634,21 +650,16 @@ bool CanToggle(int key)
 
 void Toggle(int key, bool light)
 {
-    bool toggled = false;
     if (g_settings.perUnitLasers) {
         // Shift: the team, like the game's status keys. Not when the key is Shift itself.
         if (key != VK_SHIFT && KeyDown(VK_SHIFT)) {
-            toggled = Units_ToggleAll(light);
+            Units_ToggleAll(light);
         } else {
-            toggled = Units_ToggleSelected(light);
+            Units_ToggleSelected(light);
         }
     } else {
         bool& on = Settings_On(Units_KindInView(light));
         on = !on;
-        toggled = true;
-    }
-    if (toggled && light) {
-        Lights_PlaySwitchSound();
     }
 }
 
@@ -720,6 +731,9 @@ void Settings_Save()
     out.Int(L"lightAtStart", s.lightAtStart);
     out.Int(L"irLaserAtStart", s.irLaserAtStart);
     out.Int(L"lightShadows", s.lightShadows);
+    out.Int(L"lightDelayBySkill", s.lightDelayBySkill);
+    out.Float(L"lightDelaySlowS", s.lightDelaySlowS);
+    out.Float(L"lightDelayFastS", s.lightDelayFastS);
     out.Float(L"lightHeightCm", s.lightHeightCm);
     out.Float(L"lightBackCm", s.lightBackCm);
     out.Float(L"lightSideCm", s.lightSideCm);
@@ -858,8 +872,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         api->Log("neither ImGui::Button nor ImGui::ButtonEx (or Separator/SeparatorEx) in this game build");
         return 2;
     }
+    if (!Blind_SurrenderInit(api)) {
+        api->Log("blind: couldn't hook Human_Server::Die; surrender disabled to avoid false arrest results");
+    }
     Blind_LogStatus();
     if (!Lasers_Init(api) || !Lights_Init(api) || !Engagement_Init(api)) {
+        Lasers_Disarm();
         return 3;
     }
     if (!Units_AddReplayData(api)) {

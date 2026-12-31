@@ -15,6 +15,7 @@ constexpr float kLosFovDeg = 120.0f; // HasLineOfSight also tests the angle: wid
 struct Exposed {
     int lastLitMs = -1000000;      // last frame the light was on the enemy's face
     int lastStunMs = -1000000;     // last CmdStun / panic fire call
+    bool pinThisExposure = false;  // whether CmdPinned applies during this exposure
     int lastLosCheckMs = -1000000; // last frame LOS was confirmed while already exposed
     int lastBackMs = -1000000;     // last frame the light was on the enemy's back
     int lastVoiceMs = -1000000;    // last time this enemy played a shout or cry

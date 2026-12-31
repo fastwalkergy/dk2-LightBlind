@@ -143,6 +143,7 @@ game::Vector3 RightOfBeam(void* human, const game::Vector3& forward)
 }
 
 bool g_initFaked = false;
+bool g_hookReady = false; // all laser hooks installed; partial installs stay completely inert (fail-open)
 
 // Init's laser conditions besides night.
 bool GetsLaser(void* human)
@@ -154,8 +155,11 @@ bool GetsLaser(void* human)
 // Night for Init, so every trooper gets a laser. scratch[0]: the faked flag, or 0.
 int InitPre(DK2ML_Regs* regs, void*)
 {
-    bool* night = game::NightFlag();
     regs->scratch[0] = 0;
+    if (!g_hookReady) {
+        return DK2ML_CALL_ORIGINAL;
+    }
+    bool* night = game::NightFlag();
     if (night && !*night && GetsLaser(dk2ml::Arg<void*>(regs, 0))) {
         *night = true;
         regs->scratch[0] = reinterpret_cast<uint64_t>(night);
@@ -166,6 +170,9 @@ int InitPre(DK2ML_Regs* regs, void*)
 
 void InitPost(DK2ML_Regs* regs, void*)
 {
+    if (!g_hookReady) {
+        return;
+    }
     if (regs->scratch[0]) {
         g_initFaked = false;
         *FlagIn(regs->scratch[0]) = false;
@@ -175,9 +182,12 @@ void InitPost(DK2ML_Regs* regs, void*)
 // Inside a faked Init: the real day flag for the gear. scratch[0]: the flag, or 0.
 int SetInventoryPre(DK2ML_Regs* regs, void*)
 {
-    bool* night = game::NightFlag();
     regs->scratch[0] = 0;
-    if (g_initFaked && night && *night) {
+    if (!g_hookReady || !g_initFaked) {
+        return DK2ML_CALL_ORIGINAL;
+    }
+    bool* night = game::NightFlag();
+    if (night && *night) {
         *night = false;
         regs->scratch[0] = reinterpret_cast<uint64_t>(night);
     }
@@ -186,6 +196,9 @@ int SetInventoryPre(DK2ML_Regs* regs, void*)
 
 void SetInventoryPost(DK2ML_Regs* regs, void*)
 {
+    if (!g_hookReady) {
+        return;
+    }
     if (regs->scratch[0]) {
         *FlagIn(regs->scratch[0]) = true;
     }
@@ -223,10 +236,26 @@ bool Shown(void* human, Kind kind, bool hasGear, bool engaging, const Behaviors&
     return StrobeOn(human, mode, behaviors);
 }
 
+// Whether the light should be active at all this frame (ignoring the strobe's on/off phase).
+bool LightRequested(void* human, bool engaging, const Behaviors& behaviors)
+{
+    if (!Guns_HasLight(human)) {
+        return false;
+    }
+    bool wanted = Settings_On(kLight) && Units_On(human, kLight);
+    if (!engaging || !behaviors.onLight) {
+        return wanted;
+    }
+    return wanted || !behaviors.onlyIfOn;
+}
+
 // Fakes night + NVG to show a visible laser or the light, clears NVG to hide the IR laser. The beam is computed only
 // for a gun with a laser, so a wanted light sets hasLaser for the call.
 int UpdatePre(DK2ML_Regs* regs, void*)
 {
+    if (!g_hookReady) {
+        return DK2ML_CALL_ORIGINAL;
+    }
     regs->scratch[0] = reinterpret_cast<uint64_t>(dk2ml::Arg<void*>(regs, 0));
     regs->scratch[1] = 0;
     regs->scratch[2] = 0;
@@ -244,10 +273,14 @@ int UpdatePre(DK2ML_Regs* regs, void*)
                     Units_On(human, kBehaviors) && Engagement_Active(human, behaviors);
     const int mode = Engagement_EffectiveMode(human, behaviors.mode, engaging);
     bool laserOn = Shown(human, MakeKind(false, irView), Guns_HasLaser(human), engaging, behaviors, mode);
-    bool lightOn = Shown(human, kLight, Guns_HasLight(human), engaging, behaviors, mode);
-    bool wantedLight = Settings_On(kLight) && Units_On(human, kLight);
-    Lights_AutoStrobe(human, Guns_HasLight(human) && engaging && behaviors.onLight && IsStrobeMode(mode) &&
-                                 (wantedLight || !behaviors.onlyIfOn));
+    bool lightRequested = LightRequested(human, engaging, behaviors);
+    int nowMs = 0;
+    if (void* gameClient = *game::g_pGameClient) {
+        nowMs = game::GameCommon_m_gameTime(gameClient);
+    }
+    const bool lightReady = LightDelay_Gate(human, lightRequested, nowMs);
+    bool lightOn = lightReady && Shown(human, kLight, Guns_HasLight(human), engaging, behaviors, mode);
+    Lights_NotifyActive(human, lightRequested && lightReady);
     bool lightStrobing = engaging && behaviors.onLight && IsStrobeMode(mode);
     bool need = laserOn || lightOn;
     uint64_t state = (*night ? kWasNight : 0) | (*nvg ? kWasNvg : 0) | (laserOn ? kLaserOn : 0) |
@@ -274,6 +307,9 @@ int UpdatePre(DK2ML_Regs* regs, void*)
 
 void UpdatePost(DK2ML_Regs* regs, void*)
 {
+    if (!g_hookReady) {
+        return;
+    }
     uint64_t state = regs->scratch[2];
     if (void* item = reinterpret_cast<void*>(regs->scratch[1])) {
         game::EqpFirearm_Template_hasLaser(item) = false;
@@ -338,11 +374,26 @@ void UpdatePost(DK2ML_Regs* regs, void*)
 
 bool Lasers_Init(const DK2ML_API* api)
 {
+    g_hookReady = false;
     void* setInventory = game::Human_Client_SetInventory ? game::Human_Client_SetInventory.Address()
                                                          : api->ResolveSymbol("Human_Client::SetInventory");
-    return dk2ml::Hook(api, game::Human_Client_Init, InitPre, InitPost) &&
-           dk2ml::Hook(api, setInventory, SetInventoryPre, SetInventoryPost) &&
-           (game::Human_Client_UpdateLaserLight
-                ? dk2ml::Hook(api, game::Human_Client_UpdateLaserLight, UpdatePre, UpdatePost)
-                : dk2ml::Hook(api, game::Human_Client_Update, UpdatePre, UpdatePost));
+    void* update = game::Human_Client_UpdateLaserLight ? game::Human_Client_UpdateLaserLight.Address()
+                                                       : (game::Human_Client_Update ? game::Human_Client_Update.Address()
+                                                                                    : nullptr);
+    if (!game::Human_Client_Init || !setInventory || !update) {
+        api->Log("lasers: required hook targets missing; tactical light features disabled (vanilla light kept)");
+        return false;
+    }
+
+    bool hooked = dk2ml::Hook(api, game::Human_Client_Init, InitPre, InitPost) &&
+                  dk2ml::Hook(api, setInventory, SetInventoryPre, SetInventoryPost) &&
+                  dk2ml::Hook(api, update, UpdatePre, UpdatePost);
+    // If a later Hook failed, earlier hooks are still installed; leave them inert so vanilla state is untouched.
+    g_hookReady = hooked;
+    return hooked;
+}
+
+void Lasers_Disarm()
+{
+    g_hookReady = false;
 }

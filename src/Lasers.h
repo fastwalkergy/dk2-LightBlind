@@ -62,6 +62,7 @@ constexpr Range kBrightnessRange{0.25f, 8.0f};
 constexpr Range kLightRange{2.0f, 25.0f};   // m
 constexpr Range kWidthRange{10.0f, 120.0f}; // degrees
 constexpr Range kFlickerRange{0.0f, 3.0f};
+constexpr Range kLightDelayRange{0.0f, 1.0f}; // s, off -> on switch delay
 constexpr Range kGlowSizeRange{0.25f, 4.0f};
 constexpr Range kGlowAngleRange{20.0f, 180.0f}; // degrees
 constexpr Range kConeLengthRange{0.5f, 10.0f}; // m
@@ -122,6 +123,9 @@ struct Settings {
     bool irLaserAtStart = true;
     int lightToggleKey = 'J';
     bool lightShadows = true;
+    bool lightDelayBySkill = true; // Assault Shooting skill controls how fast a light switches on
+    float lightDelaySlowS = 0.30f; // delay for the lowest Assault Shooting skill
+    float lightDelayFastS = 0.08f; // delay for the highest Assault Shooting skill
     float lightHeightCm = 1.0f; // default light position
     float lightBackCm = 4.0f;
     float lightSideCm = 3.5f;
@@ -186,6 +190,7 @@ std::string Utf8(std::wstring_view text);
 
 // --- lasers/Lasers.cpp ---
 bool Lasers_Init(const DK2ML_API* api);
+void Lasers_Disarm(); // keep already-installed hooks inert after a partial/failed init
 
 // --- lasers/Lights.cpp ---
 namespace game {
@@ -200,7 +205,10 @@ void Lights_Hide(void* human);
 void Lights_Remove(void* human); // trooper dead or deleted
 void Lights_MissionStart();
 void Lights_PlaySwitchSound(); // the weapon light's toggle click (a one-shot runtime SoundEmitter)
-void Lights_AutoStrobe(void* human, bool strobing); // engagement strobe on/off transition click
+void Lights_NotifyActive(void* human, bool active); // clicks once when the physical light starts/stops
+bool LightDelay_Gate(void* human, bool requested, int nowMs);
+void LightDelay_Forget(void* human);
+void LightDelay_MissionStart();
 
 // --- gameplay/Blind.cpp ---
 // Enemies facing the light's cone (and in its line of sight) get the game's own stun state, as from a flashbang.
@@ -209,6 +217,7 @@ void Blind_Update(void* human, const game::Vector3& from, const game::Vector3& a
                   bool strobing);
 void Blind_Forget(void* human); // entity deleted: drop its exposure timestamps
 void Blind_MissionStart();
+bool Blind_SurrenderInit(const DK2ML_API* api); // hooks Human_Server::Die to clear surrender on death
 void Blind_SoundTick(); // per frame: stops a voice emitter once its speaker dies
 void Blind_LogStatus(); // init: logs whether the server names resolved
 

@@ -10,6 +10,30 @@
 
 namespace {
 
+bool g_surrenderHookReady = false;
+
+// Runs before Human_Server::Die clears the entity's state: a surrendered target that is killed must not stay
+// flagged as surrendered, or the arrest objective reports it as arrested instead of killed.
+int DiePre(DK2ML_Regs* regs, void*)
+{
+    void* serverHuman = dk2ml::Arg<void*>(regs, 0);
+    if (serverHuman && BlindGame::Human_m_isSurrendered.Resolved() &&
+        BlindGame::Human_m_isSurrendered(serverHuman)) {
+        BlindGame::Human_m_isSurrendered(serverHuman) = false;
+        if (game::Human_Client_m_isSurrendered.Resolved()) {
+            const uint32_t id = game::Entity_Common_m_id(serverHuman);
+            game::EachHuman([&](void* client) {
+                if (game::Entity_Common_m_id(client) == id) {
+                    game::Human_Client_m_isSurrendered(client) = false;
+                    return false;
+                }
+                return true;
+            });
+        }
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
 // HVT / arrest objective (Human_Template::isVIP). Callers check BlindGame::CanSurrender() first.
 bool IsArrestTarget(void* human)
 {
@@ -37,9 +61,18 @@ bool SurrenderTarget(void* serverHuman, void* clientHuman, uint32_t id, bool arr
 
 } // namespace
 
+bool Blind_SurrenderInit(const DK2ML_API* api)
+{
+    if (!BlindGame::Human_Server_Die.Resolved()) {
+        return false;
+    }
+    g_surrenderHookReady = dk2ml::Hook(api, BlindGame::Human_Server_Die, DiePre);
+    return g_surrenderHookReady;
+}
+
 void Blind_SurrenderAfterDazzle(void* enemy, void* serverHuman, uint32_t id, bool newExposure)
 {
-    if (!BlindGame::CanSurrender()) {
+    if (!g_surrenderHookReady || !BlindGame::CanSurrender()) {
         return;
     }
     if (IsArrestTarget(enemy)) {

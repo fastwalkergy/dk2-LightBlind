@@ -55,6 +55,9 @@ class BlindGame {
     // arrest order accepts it (ActionArrest requires m_isSurrendered and !m_isControlable; m_isArrested is untouched).
     static inline dk2ml::Fn<void(void*, bool)> CmdQueueSurrender{
         "?CmdQueueSurrender@Human_Server@@QEAAX_N@Z", dk2ml::Optional};
+    // Clears our surrender flag before the game handles the death, so a killed HVT is not counted as arrested.
+    static inline dk2ml::Fn<void(void*)> Human_Server_Die{
+        "?Die@Human_Server@@UEAAXXZ", dk2ml::Optional};
     static inline dk2ml::Field<bool> Human_m_isSurrendered{"Human_Server", "m_isSurrendered", dk2ml::Optional};
     static inline dk2ml::Field<bool> Human_m_isArrested{"Human_Server", "m_isArrested", dk2ml::Optional};
     static inline dk2ml::Field<bool> Human_Template_isVIP{"Human_Template", "isVIP", dk2ml::Optional};
@@ -89,8 +92,8 @@ class BlindGame {
     static bool CanAlertBack() { return BrainAddEvent && Human_m_pBrain.Resolved(); }
     static bool CanSurrender()
     {
-        return CmdQueueSurrender && Human_m_isSurrendered.Resolved() && Human_m_isArrested.Resolved() &&
-               Human_Template_isVIP.Resolved();
+        return CmdQueueSurrender && Human_Server_Die && Human_m_isSurrendered.Resolved() &&
+               Human_m_isArrested.Resolved() && Human_Template_isVIP.Resolved();
     }
     static bool CanSwitchBehavior()
     {
