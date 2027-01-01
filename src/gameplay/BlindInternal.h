@@ -24,6 +24,10 @@ struct Exposed {
     int lastBackMs = -1000000;     // last frame the light was on the enemy's back
     int lastVoiceMs = -1000000;    // last time this enemy played a shout or cry
     int lastStackLogMs = -1000000; // last time extra-light stacking was logged
+    float roofX = 0.0f;            // last position checked for roof cover
+    float roofZ = 0.0f;
+    bool roofKnown = false;
+    bool underRoof = false;
     struct LightHit {
         uint32_t trooperId = 0;
         int ms = -1000000;
@@ -38,8 +42,9 @@ bool BlindRollChance(float percent);
 bool BlindInCooldown(int now, int lastMs, int cooldownMs);
 
 // --- BlindVoice.cpp ---
-enum class BlindVoicePool { Cries, BackShouts };
+enum class BlindVoicePool { Cries, BackShouts, DropWeapon };
 bool Blind_PlayVoice(BlindVoicePool pool, Exposed& exposed, int now, uint32_t sourceId);
+bool Blind_DropWeaponCommand(Exposed& exposed, uint32_t sourceId, float distanceM, int now);
 void BlindVoice_MissionStart();
 
 // --- BlindAlertBack.cpp ---
@@ -47,4 +52,4 @@ void Blind_AlertBack(void* server, uint32_t trooperId, void* enemy, const game::
                      const game::Vector3& direction, float halfWidthCos, float range, bool eyeHit, int now);
 
 // --- BlindSurrender.cpp ---
-void Blind_SurrenderAfterDazzle(void* enemy, void* serverHuman, uint32_t id, bool newExposure);
+void Blind_SurrenderAfterDazzle(void* enemy, void* serverHuman, uint32_t id, bool newExposure, bool dropWeapon);

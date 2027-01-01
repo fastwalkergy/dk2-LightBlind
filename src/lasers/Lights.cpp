@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iterator>
 #include <unordered_map>
+#include <vector>
 
 #include "Lasers.h"
 #include "game/Game.h"
@@ -56,6 +57,21 @@ Piece g_switchSound;
 bool g_switchSoundFailed = false;
 enum LightSoundState : uint8_t { kLightOff = 0, kLightSteady = 1, kLightStrobe = 2 };
 std::unordered_map<uint32_t, uint8_t> g_lightStates; // 0 off, 1 steady, 2 strobe
+
+std::vector<int32_t> g_switchRecording; // this mission, in play
+std::vector<int32_t> g_switchReplayData; // the replay being watched, from its file
+bool g_switchHaveReplay = false;
+struct SwitchReplayCursor {
+    bool valid = false;
+    int lastTimeMs = 0;
+    size_t next = 0;
+};
+SwitchReplayCursor g_switchReplayCursor;
+constexpr char kSwitchReplayKey[] = "era.vlasers.lightsfx";
+constexpr uint16_t kSwitchReplayFormat = 1;
+constexpr uint32_t kMaxSwitchReplayEvents = 65535;
+constexpr int kReplayStartWindowMs = 500;
+constexpr int kReplaySkipGapMs = 5000;
 
 void* Live(const Piece& piece)
 {
@@ -360,6 +376,84 @@ int DestructorPre(DK2ML_Regs* regs, void*)
     return DK2ML_CALL_ORIGINAL;
 }
 
+bool CreateSwitchSound()
+{
+    if (!g_settings.soundLightSwitch) {
+        return true;
+    }
+    void* client = *game::g_pGameClient;
+    if (!client || !game::SoundEmitter_Client_Init || g_switchSoundFailed) {
+        return false;
+    }
+    if (void* previous = Live(g_switchSound)) {
+        game::Entity_Common_m_flags(previous) |= static_cast<uint32_t>(game::EF_DELETE_ME.Get());
+    }
+    g_switchSound = {};
+    void* entity = game::GameClient_CreateRuntimeEntity(client, kSwitchSoundTemplate, nullptr, true);
+    if (!entity) {
+        g_switchSoundFailed = true;
+        game::api->Log("couldn't create the \"%s\" sound emitter for the light switch; no click until the next mission",
+                       kSwitchSoundTemplate);
+        return false;
+    }
+    game::SoundEmitter_Client_Init(entity);
+    g_switchSound = {game::Entity_Common_m_id(entity), entity};
+    return true;
+}
+
+void RecordSwitchClick()
+{
+    if (g_switchRecording.size() >= kMaxSwitchReplayEvents) {
+        return;
+    }
+    void* client = *game::g_pGameClient;
+    if (client) {
+        g_switchRecording.push_back(game::GameCommon_m_gameTime(client));
+    }
+}
+
+void SaveSwitchReplay(DK2ML_ReplayWriter* out, void*)
+{
+    dk2ml::ReplayOut w{game::api, out};
+    w.Put<uint16_t>(kSwitchReplayFormat);
+    w.Put<uint32_t>(static_cast<uint32_t>(g_switchRecording.size()));
+    for (int32_t timeMs : g_switchRecording) {
+        w.Put<int32_t>(timeMs);
+    }
+    if (w.Ok()) {
+        DebugLog("replay: saving %zu light switch clicks", g_switchRecording.size());
+    }
+}
+
+void LoadSwitchReplay(const void* data, size_t size, void*)
+{
+    g_switchHaveReplay = false;
+    g_switchReplayData.clear();
+    g_switchReplayCursor = {};
+    uint16_t format = 0;
+    uint32_t count = 0;
+    dk2ml::ByteReader in{data, size};
+    if (!data || size < 6 || !in.Get(&format) || format != kSwitchReplayFormat || !in.Get(&count) ||
+        count > kMaxSwitchReplayEvents || static_cast<size_t>(count) * 4 > size - 6) {
+        DebugLog("replay: no usable light switch clicks in this replay");
+        return;
+    }
+    std::vector<int32_t> clicks;
+    clicks.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        int32_t timeMs = 0;
+        if (!in.Get(&timeMs)) {
+            DebugLog("replay: bad light switch replay data; no switch clicks");
+            return;
+        }
+        clicks.push_back(timeMs);
+    }
+    std::stable_sort(clicks.begin(), clicks.end());
+    g_switchReplayData = std::move(clicks);
+    g_switchHaveReplay = true;
+    DebugLog("replay: %zu light switch clicks", g_switchReplayData.size());
+}
+
 } // namespace
 
 bool Lights_Init(const DK2ML_API* api)
@@ -368,7 +462,7 @@ bool Lights_Init(const DK2ML_API* api)
 }
 
 void Lights_Show(void* human, const LightStyle& style, const game::Vector3& from, const game::Vector3& forward,
-                 float reachM, bool strobing)
+                 float reachM, bool strobing, bool focused)
 {
     if (game::Editing()) {
         return;
@@ -383,7 +477,7 @@ void Lights_Show(void* human, const LightStyle& style, const game::Vector3& from
 
     if (void* spot = Get(tracked, kSpot, true)) {
         ShowSpot(spot, style, from, aim, level);
-        Blind_AddLight(human, from, aim, style, strobing);
+        Blind_AddLight(human, from, aim, style, strobing, focused);
     }
     if (void* glow = Get(tracked, kGlow, style.glow)) {
         if (style.glow) {
@@ -501,6 +595,8 @@ void Lights_MissionStart()
     g_switchSound = {};
     g_switchSoundFailed = false;
     g_lightStates.clear();
+    g_switchRecording.clear();
+    g_switchReplayCursor = {};
 }
 
 // The light's logical state: off, steady on, or strobe active. A change plays one click; strobe flashes do not.
@@ -535,21 +631,53 @@ void Lights_NotifyActive(void* human, bool active, bool strobing)
 // volume everywhere (min/max attenuation 1000 m), so the emitter needs no position.
 void Lights_PlaySwitchSound()
 {
+    if (game::GameCommon_IsReplaying()) {
+        return;
+    }
+    RecordSwitchClick();
+    CreateSwitchSound();
+}
+
+void Lights_AudioReplayTick()
+{
+    if (!game::GameCommon_IsReplaying() || !g_switchHaveReplay || g_switchReplayData.empty()) {
+        return;
+    }
     void* client = *game::g_pGameClient;
-    if (!client || !game::SoundEmitter_Client_Init || g_switchSoundFailed) {
+    if (!client) {
         return;
     }
-    if (void* previous = Live(g_switchSound)) {
-        game::Entity_Common_m_flags(previous) |= static_cast<uint32_t>(game::EF_DELETE_ME.Get());
+    const int now = game::GameCommon_m_gameTime(client);
+    const std::vector<int32_t>& clicks = g_switchReplayData;
+    SwitchReplayCursor& cursor = g_switchReplayCursor;
+    auto skipTo = [&](int timeMs) {
+        cursor.next = 0;
+        while (cursor.next < clicks.size() && clicks[cursor.next] <= timeMs) {
+            ++cursor.next;
+        }
+    };
+    if (!cursor.valid) {
+        cursor.valid = true;
+        cursor.lastTimeMs = now;
+        if (now > kReplayStartWindowMs) {
+            skipTo(now);
+            return;
+        }
+        cursor.next = 0;
     }
-    g_switchSound = {};
-    void* entity = game::GameClient_CreateRuntimeEntity(client, kSwitchSoundTemplate, nullptr, true);
-    if (!entity) {
-        g_switchSoundFailed = true;
-        game::api->Log("couldn't create the \"%s\" sound emitter for the light switch; no click until the next mission",
-                       kSwitchSoundTemplate);
+    if (now < cursor.lastTimeMs || now - cursor.lastTimeMs > kReplaySkipGapMs) {
+        skipTo(now);
+        cursor.lastTimeMs = now;
         return;
     }
-    game::SoundEmitter_Client_Init(entity);
-    g_switchSound = {game::Entity_Common_m_id(entity), entity};
+    while (cursor.next < clicks.size() && clicks[cursor.next] <= now) {
+        ++cursor.next;
+        CreateSwitchSound();
+    }
+    cursor.lastTimeMs = now;
+}
+
+bool Lights_AddReplayData(const DK2ML_API* api)
+{
+    return dk2ml::AddReplayData(api, kSwitchReplayKey, SaveSwitchReplay, LoadSwitchReplay);
 }

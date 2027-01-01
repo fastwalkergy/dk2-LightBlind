@@ -50,6 +50,10 @@ class BlindGame {
         "?GetEyePos@Human_Client@@QEBA_NAEAVVector3@@0@Z", dk2ml::Optional};
     static inline dk2ml::Fn<void(void*)> CmdPinned{"Human_Server::CmdPinned", dk2ml::Optional};
 
+    // Realistic daylight: the game's map Roof entities (polygon roof cover). Safe to call on the client frame.
+    static inline dk2ml::Fn<bool(const game::Vector3*, bool)> Roof_IsPointUnderAnyRoof{
+        "?IsPointUnderAnyRoof@Roof_Client@@SA_NAEBVVector3@@_N@Z", dk2ml::Optional};
+
     // Surrender: Human_Server::CmdQueueSurrender(bool) and the surrender state fields. An arrest target (HVT,
     // Human_Template::isVIP) is made to surrender right after a dazzle so it stops fighting/fleeing and the vanilla
     // arrest order accepts it (ActionArrest requires m_isSurrendered and !m_isControlable; m_isArrested is untouched).
@@ -90,6 +94,7 @@ class BlindGame {
                Equipment_m_quantity.Resolved();
     }
     static bool CanAlertBack() { return BrainAddEvent && Human_m_pBrain.Resolved(); }
+    static bool CanCheckRoof() { return Roof_IsPointUnderAnyRoof.Resolved(); }
     static bool CanSurrender()
     {
         return CmdQueueSurrender && Human_Server_Die && Human_m_isSurrendered.Resolved() &&

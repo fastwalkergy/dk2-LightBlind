@@ -56,7 +56,7 @@ void Blind_AlertBack(void* server, uint32_t trooperId, void* enemy, const game::
     }
     game::Vector3 toBodyDir{toBody.x / bodyLength, toBody.y / bodyLength, toBody.z / bodyLength};
     uint32_t visionBlock = static_cast<uint32_t>(game::COL_VISION_BLOCK.Get());
-    if (!game::GameCommon_HasLineOfSight(&from, &toBodyDir, kLosFovDeg, enemy, visionBlock, false)) {
+    if (!game::GameCommon_HasClearSight(&from, &toBodyDir, kLosFovDeg, enemy, visionBlock)) {
         return;
     }
     void* serverHuman = BlindGame::GetEntityHuman(server, id);

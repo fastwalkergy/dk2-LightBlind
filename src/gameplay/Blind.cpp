@@ -30,6 +30,21 @@ constexpr float kEyeConeScale = 0.6f;
 constexpr float kDirectPinPct = 50.0f;
 constexpr int kMaxBlindLights = 32;
 constexpr int kStrobeContinuityGapMs = 500; // covers the 250 ms off half of a 2 Hz strobe with frame margin
+constexpr float kRealisticDayIndoorMul = 0.6f;
+constexpr float kRealisticDayOutdoorMul = 0.5f;
+constexpr float kRealisticDayOutdoorFullM = 1.8f;
+constexpr float kRealisticHotspotMinM = 0.05f;
+constexpr float kFocusCandelaMul = 1.4f;
+constexpr int kDarkAdaptGapMs = 4000;
+constexpr float kDarkAdaptBonusMul = 1.15f;
+constexpr float kAfterimageRangeM = 2.0f;
+constexpr int kAfterimageMs = 250;
+constexpr float kGazeEdgeMul = 0.9f;
+constexpr float kGazeSwing = 0.15f;
+constexpr float kCrossfireSpreadStart = 0.05f;
+constexpr float kCrossfireSpreadRange = 0.35f;
+constexpr float kCrossfireBonus = 0.25f;
+constexpr float kRoofCacheMoveM = 0.35f;
 
 struct BlindLightSource {
     uint32_t trooperId = 0;
@@ -38,7 +53,9 @@ struct BlindLightSource {
     float rangeM = 0.0f;
     float halfWidthCos = 0.0f;
     float eyeHalfWidthCos = 0.0f;
+    float colorFactor = 1.0f;
     bool strobing = false;
+    bool focused = false;
 };
 BlindLightSource g_frameLights[kMaxBlindLights];
 int g_frameLightCount = 0;
@@ -94,14 +111,34 @@ float DistanceFalloff(float distance, float range)
     return 1.0f - t * (1.0f - far);
 }
 
+float RealisticColorFactor(const LightStyle& style)
+{
+    int g = style.green;
+    int b = style.blue;
+    if (style.color >= 0 && style.color < kCustomColor) {
+        g = kColorPresets[style.color].green;
+        b = kColorPresets[style.color].blue;
+    }
+    const float gf = static_cast<float>(std::clamp(g, 0, 255)) / 255.0f;
+    const float bf = static_cast<float>(std::clamp(b, 0, 255)) / 255.0f;
+    return (0.85f + 0.09f * gf + 0.14f * bf) / 1.08f;
+}
+
+float GazeFactor(float cosine, float faceCos)
+{
+    const float span = std::max(1.0f - faceCos, 1e-4f);
+    const float t = std::clamp((cosine - faceCos) / span, 0.0f, 1.0f);
+    return kGazeEdgeMul + kGazeSwing * t;
+}
+
 bool IsType(void* human, const dk2ml::Enum& type)
 {
     void* tmpl = game::Entity_Common_m_pTemplate(human);
     return tmpl && game::Human_Template_type(tmpl) == type.Get();
 }
 
-// The enemy's aim (m_aimDirection), or its body's forward when that's flat. Horizontal: toLight is light - enemy.
-bool LooksAtLight(void* enemy, float toLightX, float toLightZ, float faceCos)
+// Horizontal cosine between the enemy's aim (m_aimDirection, or body forward when flat) and the light direction.
+float FaceCosine(void* enemy, float toLightX, float toLightZ)
 {
     const game::Vector3& aim = game::Human_Client_m_aimDirection(enemy);
     float x = aim.x;
@@ -114,10 +151,9 @@ bool LooksAtLight(void* enemy, float toLightX, float toLightZ, float faceCos)
     float faceLength = std::sqrt(x * x + z * z);
     float toLength = std::sqrt(toLightX * toLightX + toLightZ * toLightZ);
     if (faceLength < 1e-4f || toLength < 1e-4f) {
-        return false;
+        return -2.0f;
     }
-    float cosine = (x * toLightX + z * toLightZ) / (faceLength * toLength);
-    return cosine >= faceCos;
+    return (x * toLightX + z * toLightZ) / (faceLength * toLength);
 }
 
 } // namespace
@@ -163,18 +199,23 @@ void Blind_LogStatus()
         return;
     }
     const float stackPct = std::clamp(g_settings.blindStackPct, 0.0f, 100.0f);
+    const char* realistic = "off";
+    if (g_settings.blindAlgorithm == kBlindRealistic) {
+        realistic = BlindGame::CanCheckRoof() ? "on (day/night + roof)"
+                                              : "on (roof lookup missing: standard fallback)";
+    }
     DebugLog("blind: ready (Light blinds %.2f s; eye hit full, strobe light in view %.0f%% as a glance; steady light "
                    "dazzles once per exposure, strobe keeps re-dazzling%s; back alert %s; teammates %s%s; extra light "
-                   "+%.0f%%)",
+                   "+%.0f%%; realistic %s)",
                    g_settings.blindS, GlanceFactor() * 100.0f,
                    BlindGame::GetEyePos ? "" : ", no GetEyePos: eye height estimated",
                    BlindGame::CanAlertBack() ? "ready" : "unavailable",
                    g_settings.blindTeammates ? "blinded" : "not blinded",
-                   g_settings.blindTeammates && g_settings.blindGoggles ? " (wear goggles)" : "", stackPct);
+                   g_settings.blindTeammates && g_settings.blindGoggles ? " (wear goggles)" : "", stackPct, realistic);
 }
 
 void Blind_AddLight(void* human, const game::Vector3& from, const game::Vector3& aim, const LightStyle& style,
-                    bool strobing)
+                    bool strobing, bool focused)
 {
     if (!human || game::Entity_Common_m_health(human) <= 0) {
         return;
@@ -209,7 +250,9 @@ void Blind_AddLight(void* human, const game::Vector3& from, const game::Vector3&
     const float halfWidthDeg = std::clamp(style.widthDeg, 1.0f, 179.0f) * 0.5f;
     light.halfWidthCos = std::cos(halfWidthDeg * kPi / 180.0f);
     light.eyeHalfWidthCos = std::cos(halfWidthDeg * kEyeConeScale * kPi / 180.0f);
+    light.colorFactor = RealisticColorFactor(style);
     light.strobing = strobing;
+    light.focused = focused;
 }
 
 void Blind_FlushFrame()
@@ -234,6 +277,10 @@ void Blind_FlushFrame()
     }
 
     const int now = game::GameCommon_m_gameTime(client);
+    const bool* night = game::NightFlag();
+    const bool realisticEnabled =
+        g_settings.blindAlgorithm == kBlindRealistic && night && BlindGame::CanCheckRoof();
+    const bool realisticDay = realisticEnabled && !*night;
     const int glanceMs = static_cast<int>(stunMs * GlanceFactor());
     const float faceCos = std::cos(std::clamp(g_settings.blindFaceConeDeg, 1.0f, 180.0f) * kPi / 180.0f);
     const float eyeHeightM = std::clamp(g_settings.blindEyeHeightM, 0.0f, 5.0f);
@@ -262,6 +309,7 @@ void Blind_FlushFrame()
         int appliedMs;
         float distance;
         float lateral2;
+        float faceCosine;
         bool glance;
     };
 
@@ -330,7 +378,8 @@ void Blind_FlushFrame()
             const float lateral2 = distSq - along * along;
             const bool eyeInCone = along / distance >= light.eyeHalfWidthCos;
             const bool eyeHit = eyeInCone || lateral2 <= eyeRadiusM * eyeRadiusM;
-            if (!LooksAtLight(enemy, light.from.x - eye.x, light.from.z - eye.z, faceCos)) {
+            const float faceCosine = FaceCosine(enemy, light.from.x - eye.x, light.from.z - eye.z);
+            if (faceCosine < faceCos) {
                 if (isEnemy && g_settings.blindBackAlert) {
                     Blind_AlertBack(server, light.trooperId, enemy, light.from, light.direction, light.halfWidthCos,
                                     light.rangeM, eyeHit, now);
@@ -354,17 +403,7 @@ void Blind_FlushFrame()
                 }
                 glance = true;
             }
-            int appliedMs = static_cast<int>((glance ? glanceMs : stunMs) * DistanceFalloff(distance, light.rangeM));
-            if (appliedMs <= kMinStunMs) {
-                appliedMs = kMinStunMs + 1;
-            }
-            if (isFriend && g_settings.blindGoggles) {
-                if (glance) {
-                    continue;
-                }
-                appliedMs = std::max(appliedMs / 2, kMinStunMs + 1);
-            }
-            hits[hitCount++] = {i, appliedMs, distance, lateral2, glance};
+            hits[hitCount++] = {i, 0, distance, lateral2, faceCosine, glance};
         }
         if (hitCount == 0) {
             return true;
@@ -372,13 +411,13 @@ void Blind_FlushFrame()
 
         Exposed& exposed = g_exposed[id];
         const bool timeRewind = now < exposed.lastLitMs;
+        const bool newExposure = timeRewind || now - exposed.lastLitMs > exposureGapMs;
         if (timeRewind) {
             exposed.continuousSinceMs = now;
             exposed.lastStrobeMs = -1000000;
             exposed.lastStunEndMs = -1000000;
             exposed.adaptUntilMs = -1000000;
         }
-        const bool newExposure = timeRewind || now - exposed.lastLitMs > exposureGapMs;
         const bool useCachedLos =
             !newExposure && now >= exposed.lastLosCheckMs && now - exposed.lastLosCheckMs < losRecheckMs;
         if (!useCachedLos) {
@@ -388,7 +427,7 @@ void Blind_FlushFrame()
                 const BlindLightSource& light = lights[hit.lightIndex];
                 game::Vector3 toEyeDir{(eye.x - light.from.x) / hit.distance, (eye.y - light.from.y) / hit.distance,
                                        (eye.z - light.from.z) / hit.distance};
-                if (game::GameCommon_HasLineOfSight(&light.from, &toEyeDir, kLosFovDeg, enemy, visionBlock, false)) {
+                if (game::GameCommon_HasClearSight(&light.from, &toEyeDir, kLosFovDeg, enemy, visionBlock)) {
                     hits[kept++] = hit;
                 }
             }
@@ -397,6 +436,110 @@ void Blind_FlushFrame()
                 return true;
             }
             exposed.lastLosCheckMs = now;
+        }
+
+        int roofState = -1; // -1 unchecked, 0 outdoors, 1 under roof
+        bool roofFresh = false;
+        auto underRoofNow = [&]() {
+            if (roofState >= 0) {
+                return roofState == 1;
+            }
+            if (exposed.roofKnown) {
+                const float dx = eye.x - exposed.roofX;
+                const float dz = eye.z - exposed.roofZ;
+                if (dx * dx + dz * dz <= kRoofCacheMoveM * kRoofCacheMoveM) {
+                    roofState = exposed.underRoof ? 1 : 0;
+                    return roofState == 1;
+                }
+            }
+            roofState = BlindGame::Roof_IsPointUnderAnyRoof(&eye, true) ? 1 : 0;
+            roofFresh = true;
+            return roofState == 1;
+        };
+        bool underRoof = false;
+        if (realisticDay) {
+            underRoof = underRoofNow();
+            if (roofFresh) {
+                exposed.roofX = eye.x;
+                exposed.roofZ = eye.z;
+                exposed.underRoof = underRoof;
+                exposed.roofKnown = true;
+            }
+        }
+        const bool inDark = !realisticDay || underRoof;
+        const float darkMul = realisticEnabled && newExposure && inDark &&
+                                      (timeRewind || now - exposed.lastLitMs >= kDarkAdaptGapMs)
+                                  ? kDarkAdaptBonusMul
+                                  : 1.0f;
+
+        float outdoorDayFactor = 0.0f;
+        if (realisticDay && !underRoof) {
+            const float hotspot = std::max(eyeRadiusM, kRealisticHotspotMinM);
+            const float hotspot2 = hotspot * hotspot;
+            float sum = 0.0f;
+            for (int i = 0; i < hitCount; ++i) {
+                const TargetHit& hit = hits[i];
+                if (hit.glance) {
+                    continue;
+                }
+                const BlindLightSource& light = lights[hit.lightIndex];
+                const float ratio = kRealisticDayOutdoorFullM / std::max(hit.distance, 0.01f);
+                const float center = 1.0f / (1.0f + std::max(hit.lateral2, 0.0f) / hotspot2);
+                float contribution =
+                    ratio * ratio * center * light.colorFactor * GazeFactor(hit.faceCosine, faceCos);
+                if (light.focused) {
+                    contribution *= kFocusCandelaMul;
+                }
+                sum = std::min(1.0f, sum + contribution);
+            }
+            outdoorDayFactor = kRealisticDayOutdoorMul * sum * sum;
+        }
+
+        int validHits = 0;
+        for (int i = 0; i < hitCount; ++i) {
+            TargetHit hit = hits[i];
+            const BlindLightSource& light = lights[hit.lightIndex];
+            if (realisticDay && !underRoof && hit.glance) {
+                continue;
+            }
+            const float baseMs = (hit.glance ? glanceMs : stunMs) * DistanceFalloff(hit.distance, light.rangeM);
+            int appliedMs;
+            if (realisticEnabled) {
+                float mult;
+                if (realisticDay) {
+                    if (underRoof) {
+                        mult = kRealisticDayIndoorMul * light.colorFactor * GazeFactor(hit.faceCosine, faceCos) * darkMul;
+                    } else {
+                        mult = outdoorDayFactor;
+                    }
+                } else {
+                    mult = light.colorFactor * GazeFactor(hit.faceCosine, faceCos) * darkMul;
+                }
+                appliedMs = static_cast<int>(baseMs * mult);
+                if (appliedMs <= kMinStunMs) {
+                    continue;
+                }
+                if (newExposure && !hit.glance && hit.distance <= kAfterimageRangeM) {
+                    appliedMs += kAfterimageMs;
+                }
+            } else {
+                appliedMs = static_cast<int>(baseMs);
+                if (appliedMs <= kMinStunMs) {
+                    appliedMs = kMinStunMs + 1;
+                }
+            }
+            if (isFriend && g_settings.blindGoggles) {
+                if (hit.glance) {
+                    continue;
+                }
+                appliedMs = std::max(appliedMs / 2, kMinStunMs + 1);
+            }
+            hit.appliedMs = appliedMs;
+            hits[validHits++] = hit;
+        }
+        hitCount = validHits;
+        if (hitCount == 0) {
+            return true;
         }
 
         bool anyDirect = false;
@@ -421,12 +564,38 @@ void Blind_FlushFrame()
             }
         }
 
+        float crossfireMul = 1.0f;
+        if (stackPct > 0.0f && hitCount >= 2) {
+            float sumX = 0.0f;
+            float sumZ = 0.0f;
+            int directions = 0;
+            for (int i = 0; i < hitCount; ++i) {
+                const BlindLightSource& light = lights[hits[i].lightIndex];
+                const float dx = light.from.x - eye.x;
+                const float dz = light.from.z - eye.z;
+                const float length = std::sqrt(dx * dx + dz * dz);
+                if (length < 1e-3f) {
+                    continue;
+                }
+                sumX += dx / length;
+                sumZ += dz / length;
+                ++directions;
+            }
+            if (directions >= 2) {
+                const float spread =
+                    1.0f - std::min(1.0f, std::sqrt(sumX * sumX + sumZ * sumZ) / static_cast<float>(directions));
+                const float t = std::clamp((spread - kCrossfireSpreadStart) / kCrossfireSpreadRange, 0.0f, 1.0f);
+                crossfireMul = 1.0f + kCrossfireBonus * t;
+            }
+        }
+
         int activeLights = 0;
         for (int i = 0; i < hitCount; ++i) {
             activeLights = RecordLightHit(exposed, lights[hits[i].lightIndex].trooperId, now);
         }
+        const float baseStack = std::clamp(1.0f + static_cast<float>(activeLights - 1) * stackPct / 100.0f, 1.0f, 3.0f);
         const float stackMul =
-            std::clamp(1.0f + static_cast<float>(activeLights - 1) * stackPct / 100.0f, 1.0f, 3.0f);
+            realisticDay && !underRoof ? crossfireMul : std::min(3.0f, baseStack * crossfireMul);
         const int boostedMs = static_cast<int>(hits[best].appliedMs * stackMul);
         const int appliedRefreshMs = std::max(boostedMs / 2, minIntervalMs);
         const bool inRefresh = anyStrobe && now >= exposed.lastStunMs && now - exposed.lastStunMs < appliedRefreshMs;
@@ -477,8 +646,19 @@ void Blind_FlushFrame()
             return true;
         }
         const BlindLightSource& source = lights[hits[best].lightIndex];
-        const bool shouted = newExposure && BlindRollChance(g_settings.blindShout) &&
-                             Blind_PlayVoice(BlindVoicePool::Cries, exposed, now, id);
+        bool dropWeapon = false;
+        bool shouted = false;
+        if (newExposure) {
+            const bool alreadyStunned = now < exposed.lastStunEndMs;
+            if (isEnemy && !alreadyStunned &&
+                Blind_DropWeaponCommand(exposed, source.trooperId, hits[best].distance, now)) {
+                dropWeapon = true;
+            }
+            if (!dropWeapon) {
+                shouted = BlindRollChance(g_settings.blindShout) &&
+                          Blind_PlayVoice(BlindVoicePool::Cries, exposed, now, id);
+            }
+        }
         if (newExposure) {
             exposed.pinThisExposure = !isEnemy || (!glance && BlindRollChance(kDirectPinPct));
         }
@@ -486,7 +666,7 @@ void Blind_FlushFrame()
         exposed.lastStunEndMs = now + boostedMs;
         bool retreating = false;
         if (isEnemy) {
-            Blind_SurrenderAfterDazzle(enemy, serverHuman, id, newExposure);
+            Blind_SurrenderAfterDazzle(enemy, serverHuman, id, newExposure, dropWeapon);
             retreating = Blind_RetreatAfterDazzle(serverHuman, id, newExposure, boostedMs, now);
         }
         if (BlindGame::CmdPinned && exposed.pinThisExposure && !retreating) {
@@ -502,12 +682,14 @@ void Blind_FlushFrame()
             exposed.lastStackLogMs = now;
         }
         if (newExposure) {
-            DebugLog("blind: trooper %u stunned %s %u for %.2f s (%.1f m, %s; eye offset %.2f m, %s%s%s; %d lights x%.2f)",
-                           source.trooperId, isEnemy ? "enemy" : "teammate", id,
-                           boostedMs / 1000.0f, hits[best].distance, source.strobing ? "strobe" : "steady",
-                           std::sqrt(std::max(hits[best].lateral2, 0.0f)), glance ? "glance" : "eye",
-                           shouted ? ", shouted" : "",
-                           BlindGame::CmdPinned && exposed.pinThisExposure ? ", pinned" : "", activeLights, stackMul);
+            const char* cover = roofState == 1 ? ", day indoor" : roofState == 0 ? ", day outdoor" : "";
+            const char* voice = dropWeapon ? ", drop weapon" : shouted ? ", shouted" : "";
+            DebugLog("blind: trooper %u stunned %s %u for %.2f s (%.1f m, %s; eye offset %.2f m, %s%s%s%s; %d lights "
+                     "x%.2f)",
+                     source.trooperId, isEnemy ? "enemy" : "teammate", id, boostedMs / 1000.0f, hits[best].distance,
+                     source.strobing ? "strobe" : "steady", std::sqrt(std::max(hits[best].lateral2, 0.0f)),
+                     glance ? "glance" : "eye", voice, BlindGame::CmdPinned && exposed.pinThisExposure ? ", pinned" : "",
+                     cover, activeLights, stackMul);
         }
         return true;
     });

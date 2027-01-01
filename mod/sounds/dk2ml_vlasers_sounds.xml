@@ -11,4 +11,10 @@
 	<Sound ID="dk2ml_vlasers_shout_1" Path="data/sounds/sfx/dk2ml_vlasers/dk2ml_vlasers_back_alert_shout.wav" channel="game" preload="true"/>
 	<Sound ID="dk2ml_vlasers_shout_2" Path="data/sounds/sfx/dk2ml_vlasers/dk2ml_vlasers_back_alert_shout_2.wav" channel="game" preload="true"/>
 	<Sound ID="dk2ml_vlasers_shout_3" Path="data/sounds/sfx/dk2ml_vlasers/dk2ml_vlasers_back_alert_shout_3.wav" channel="game" preload="true"/>
+
+	<!-- The drop-weapon command shouts (the dk2ml_vlasers_drop_weapon_1, _2, _4 and _5 emitters). -->
+	<Sound ID="dk2ml_vlasers_drop_weapon_1" Path="data/sounds/sfx/dk2ml_vlasers/dk2ml_vlasers_drop_weapon_1.wav" channel="game" preload="true"/>
+	<Sound ID="dk2ml_vlasers_drop_weapon_2" Path="data/sounds/sfx/dk2ml_vlasers/dk2ml_vlasers_drop_weapon_2.wav" channel="game" preload="true"/>
+	<Sound ID="dk2ml_vlasers_drop_weapon_4" Path="data/sounds/sfx/dk2ml_vlasers/dk2ml_vlasers_drop_weapon_4.wav" channel="game" preload="true"/>
+	<Sound ID="dk2ml_vlasers_drop_weapon_5" Path="data/sounds/sfx/dk2ml_vlasers/dk2ml_vlasers_drop_weapon_5.wav" channel="game" preload="true"/>
 </Sounds>

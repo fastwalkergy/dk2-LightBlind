@@ -117,7 +117,7 @@ bool ShotVisible(void* human, const EnemyShot& shot)
     to.y /= length;
     to.z /= length;
     uint32_t visionBlock = static_cast<uint32_t>(game::COL_VISION_BLOCK.Get());
-    return game::GameCommon_HasLineOfSight(&eye, &to, 360.0f, shooter, visionBlock, false);
+    return game::GameCommon_HasClearSight(&eye, &to, 360.0f, shooter, visionBlock);
 }
 
 int FindDefendCheck(void* human)
@@ -282,7 +282,7 @@ AimSnapshot AimedEnemy(void* human)
     std::sort(candidates, candidates + stored,
               [](const Candidate& a, const Candidate& b) { return a.dist2 < b.dist2; });
     for (int i = 0; i < stored; ++i) {
-        if (game::GameCommon_HasLineOfSight(&eye, &level, 2.0f * kAimConeDeg, candidates[i].enemy, visionBlock, false)) {
+        if (game::GameCommon_HasClearSight(&eye, &level, 2.0f * kAimConeDeg, candidates[i].enemy, visionBlock)) {
             return {candidates[i].id, candidateCount, std::sqrt(candidates[i].dist2)};
         }
     }
@@ -309,7 +309,7 @@ AimSnapshot AimedEnemy(void* human)
         if (dot <= 0.0f || dot * dot < minCos2 * dist2) {
             return true;
         }
-        if (game::GameCommon_HasLineOfSight(&eye, &level, 2.0f * kAimConeDeg, enemy, visionBlock, false)) {
+        if (game::GameCommon_HasClearSight(&eye, &level, 2.0f * kAimConeDeg, enemy, visionBlock)) {
             nearest = game::Entity_Common_m_id(enemy);
             nearestDist2 = dist2;
             found = true;

@@ -106,26 +106,55 @@ struct AwarenessEvent {
 4. 调用 `CmdQueueSurrender(true)`，同时设置服务端 `m_isSurrendered = true` 并镜像到客户端。
 5. 不直接写 `m_isArrested`；原版逮捕要求目标已投降且 `!m_isArrested`（并检查 `m_isControlable` 等原版条件）。
 
-HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通敌人每次新暴露默认 2% 概率投降。
+HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通敌人每次新暴露默认 8% 概率投降，若本次成功触发“Drop your weapon!”喊话则按 3 倍（默认 24%）判定。
 
 ## 当前致盲判定与行为
 
 `Lights_Show` 每帧用 `Blind_AddLight` 缓存当前亮着的灯，`OnFrame` 调用 `Blind_FlushFrame` 每帧统一处理一次；`EachHuman` 和 `GetEyePos` 每个目标每帧只执行一次，同一个目标的多盏灯合并为一次眩晕/压制/投降判定。
 
 - 只处理 `HUMAN_BADGUY` / `HUMAN_GOODGUY`，排除死亡、自身、已投降目标；队友默认不致盲。
-- 视线用 `GameCommon::HasLineOfSight(origin, dir, fovDeg=120, enemy, COL_VISION_BLOCK, false)` 检查。
+- 视线用 `GameCommon::HasLineOfSight(origin, dir, fovDeg=120, enemy, COL_VISION_BLOCK, false)` 检查。2027-01-02 实机日志发现仅传 `COL_VISION_BLOCK(8)` 时，关闭的 `door_wood_01`（`PhysicalParams blocksVision="true"`）仍会被判定为有视线：敌人在门后 2.7~4.2m 被余光命中并触发闪灯/喊话。现在统一走 `GameCommon_HasClearSight`：除原 `COL_VISION_BLOCK` 检查外，再以 PDB 枚举 `COL_MOVEMENT_BLOCK(4)` 调一次 `HasLineOfSight`，两次都通过才算无遮挡；`COL_MOVEMENT_BLOCK` 缺失时退化为原来的单次检查。该修复依据门关闭时阻挡移动的碰撞属性，尚待游戏内实测确认；`window_glass` 的 `blocksMovement/solid/blocksVision` 均为 false，光仍可透过玻璃。
 - 朝向用 `Human_Client::m_aimDirection` 的水平分量（退化时用 `Entity_Common::m_forward`），默认视野角 60°。
 - 几何判定：
   - 完整灯光光锥半角 `halfWidthDeg = widthDeg * 0.5` 用于身体/余光判定。
   - 直射眼睛使用内锥 `0.6 * halfWidthDeg`；另外光束轴线到眼睛距离 `<= blindEyeRadiusM`（默认 0.30m）也算直射容差。
   - 常亮灯只在直射眼睛时致盲一次；频闪灯在直射之外，若身体在完整光锥内且处于视野中，则按余光处理（默认 50% 时长，每 0.3 秒窗口最多 2 个目标）。
 - 距离衰减：2m 内满时长，灯光射程边缘剩默认 40%。
-- 多灯叠加：同一帧/2ms 内同一目标被多个不同队友的灯照到，每多一盏额外 +50%，最高 3 倍；最多记录 4 个来源。
+- 拟真算法：`blindAlgorithm` 默认 `kBlindRealistic`（1，拟真），`0` 为 `kBlindClassic`（经典）；旧配置键 `blindRealistic` 仅在新键缺失时用于迁移。经典使用标准公式；拟真白天先按 `Roof_Client::IsPointUnderAnyRoof(eye, true)` 判断目标头顶是否有屋顶：屋顶下乘 `0.6`，露天忽略余光并按多灯照度相加、距离、自动聚光、偏离中心衰减；另包含暗适应首次闪光、近距离首次直眼后像、中心凝视、灯光颜色加成。详见下文“拟真致盲算法（昼夜 + 室内外）”。
+- 多灯叠加：同一帧/2ms 内同一目标被多个不同队友的灯照到，每多一盏额外 +50%，最高 3 倍；最多记录 4 个来源。`blindStackPct > 0` 时，多灯夹角夹击加成在标准与拟真模式下都生效（最高 +25%，仍封顶 3 倍）；`blindStackPct = 0` 时关闭夹角加成。拟真模式的白天露天由照度相加取代固定 +50% 叠加。
 - 状态施加：
   - 所有命中目标都吃 `CmdStun`。
   - 敌人被余光命中不调用 `CmdPinned`；被直射眼睛时约 50% 概率调用 `CmdPinned`，其余只吃眩晕，眩晕结束后交给原版 AI 恢复行动。队友仍保持原有始终 pinned 逻辑。
   - 被压制的目标在本次曝光内保持压制；频闪刷新不会重新随机切换。
 - 之前敌人“全部杵着”的原因是所有命中都无条件调用 `CmdStun + CmdPinned`，而直射判定原本覆盖整个完整光锥，导致几乎所有目标都进入长眩晕 + 压制。
+
+## 拟真致盲算法（昼夜 + 室内外）
+
+- 来源与日期：2027-01-02 从当前 `DoorKickers2.pdb` 查得公开静态符号 `?IsPointUnderAnyRoof@Roof_Client@@SA_NAEBVVector3@@_N@Z`，即 `bool Roof_Client::IsPointUnderAnyRoof(const Vector3& origin, bool ignorePower)`；同时确认地图 XML 使用 `<Entity template="Roof">` 的 `<PolyShape>` 描述屋顶轮廓。`src\gameplay\BlindGame.h` 以 `dk2ml::Optional` 按 PDB 名称绑定，不写偏移。
+- 地图覆盖（2027-01-02 读取游戏 `data_store.zip` XML 统计）：原版地图 118 张中 115 张有 `Roof` 实体；随机地图 zip 的 66 个 XML 模板中 22 个有 `Roof` 实体（随机生成时是否另有屋顶未验证）。
+- 判定与公式（`src\gameplay\Blind.cpp`）：
+  - 仅当设置 `blindAlgorithm == kBlindRealistic`、`GameCommon::m_isNightTime` 可读且屋顶绑定可用时启用（`realisticEnabled`）；屋顶绑定或夜/昼标志不可用时全部按经典公式 fail-open。`realisticDay = realisticEnabled && !m_isNightTime`。
+  - 在 `Blind_FlushFrame` 的 `OnFrame` 阶段读取真实 `m_isNightTime`，不受 `Lasers.cpp` 临时伪造夜视标志影响。
+  - 取敌人眼睛点 `eye` 调 `IsPointUnderAnyRoof(&eye, true)`；`ignorePower = true`（PDB 局部变量名，语义按“忽略电源状态、只按屋顶几何判断”使用，**未验证**）。
+  - 物理依据（2027-01-02 社区网友校正）：69000–100000 cd 的枪灯在白天室外约 1.66–2.0 m 处中心照度才降到 25000 lux（\(E=I/d^2\)）；25000 lux 仅是中心热点数值，周围和偏离中心处迅速衰减，人眼目标又很小，因此白天室外只有贴近且中心命中才有效。
+  - 通用参数：设 `faceCos = cos(clamp(blindFaceConeDeg, 1, 180) * π / 180)`，水平朝向余弦为 `faceCosine`：
+    - 凝视系数 `gazeFactor = 0.9 + 0.15 * clamp((faceCosine - faceCos) / (1 - faceCos), 0, 1)`（正对中心 1.05，视野边缘 0.90）。
+    - 颜色系数按灯光实际 RGB（预设取 `kColorPresets` 的 G/B，Custom 取 `style.green/blue`）计算：`colorFactor = (0.85 + 0.09 * G/255 + 0.14 * B/255) / 1.08`；默认白光约 1.0，红约 0.79，绿约 0.87，蓝预设约 0.94，暖白约 0.91。在 `Blind_AddLight` 每帧每盏灯算一次。
+    - 偏离中心项 `center = 1 / (1 + lateral² / r²)`，`lateral` 为眼睛到光束轴线的垂直距离，`r = max(blindEyeRadiusM, 0.05)`（默认 0.3m）；直接使用 `lateral²` 避免额外开方。
+    - 自动聚光：`Blind_AddLight` 接收 `focused` 标志；聚光时白天室外照度贡献乘 `kFocusCandelaMul = 1.4`（等效把中心有效参考距离由 1.8m 提到约 2.13m），不改变夜间/室内基础倍率。
+    - 暗适应加成：`darkMul = 1.15` 当 `realisticEnabled && newExposure && (!realisticDay || underRoof) && (timeRewind || now - exposed.lastLitMs >= 4000ms)`；否则 1.0。即夜晚/室内目标至少约 4 秒未被灯照过时，首次曝光时长 +15%，白天室外无加成。
+    - 近距离后像：拟真模式下 `newExposure && !glance && distance <= 2.0m` 且乘完基础/拟真倍率后 `> 150ms` 时，额外加 `250ms`；每名目标只在首次强曝光加一次，队友护目镜减半在后。
+  - 夜晚（`realisticEnabled && !realisticDay`）：`appliedMs = int(baseMs * colorFactor * gazeFactor * darkMul)`；不再是完全不变，白灯正对中心首次约 ×1.05×1.15，再叠后像/比例叠加。
+  - 白天屋顶下：`appliedMs = int(baseMs * 0.6 * colorFactor * gazeFactor * darkMul)`；不做偏离中心额外衰减，也不清零余光。
+  - 白天露天：跳过所有 `glance` 命中（余光清零）。先对通过 LOS 的全部直眼命中计算归一化照度贡献并求和：
+    `c_i = (1.8 / d_i)^2 * center_i * colorFactor_i * gazeFactor_i * (focused_i ? 1.4 : 1)`，`S = min(1, Σ c_i)`，`dayMul = 0.5 * S²`；每个命中 `appliedMs = int(baseMs_i * dayMul)`。单灯 2m 中心约 0.5 秒、2.5m 约 0.2 秒，多灯叠加可让原本偏弱/偏心的光重新接近 0.5 倍上限；`blindStackPct` 的固定 +50% 叠加在此分支不使用，避免和照度相加重复计算。
+  - `baseMs = (glance ? glanceMs : stunMs) * DistanceFalloff(distance, rangeM)`（浮点）；拟真倍率乘完后若 `<= 150ms` 直接跳过该次命中，不再抬到 `151ms`；队友护目镜的减半/最小 151ms 规则保持在后。
+  - 多灯夹角加成（标准与拟真模式通用）：若通过 LOS/衰减过滤后仍有 `>= 2` 个命中且 `blindStackPct > 0`，对每个光源取目标眼睛到灯的水平单位向量 `u_i`，`spread = 1 - |Σu_i| / n`，`t = clamp((spread - 0.05) / 0.35, 0, 1)`，`crossfireMul = 1 + 0.25 * t`（同向 1.0，约 90° 约 1.17，反向 1.25）。标准模式、拟真夜晚/室内：`stackMul = min(3, baseStack * crossfireMul)`；拟真白天露天：`stackMul = crossfireMul`（照度相加已计入多灯）。`blindStackPct = 0` 时 `crossfireMul = 1`。
+  - 室内外结果按目标实体 ID 缓存在 `Exposed`，目标移动超过 0.35m 才重新查询；非白天、关闭拟真或绑定缺失时不调用屋顶函数。
+  - 性能：不新增 Hook、射线、容器遍历或堆分配；颜色系数每帧每灯一次；照度求和与多灯夹角向量都是对既有命中数组的 O(n) 额外遍历（命中上限 32，夹角向量仅在 `>= 2` 个命中且 `blindStackPct > 0` 时计算）；`TargetHit` 增加 1 个 float；夜晚/屋顶外不额外调用屋顶查询。
+- 设置键：`settings.ini` 的 `[lasers]` 下 `blindAlgorithm=1`（默认拟真），`0` 为经典；旧版 `blindRealistic=0/1` 在 `blindAlgorithm` 不存在时自动迁移。Modloader 选项标签 `Blind algorithm`，选项 `Classic` / `Realistic`（中文译文：致盲算法 / 经典 / 拟真）。
+- 回退：`Roof_Client::IsPointUnderAnyRoof` 缺失时 `CanCheckRoof()` 为 false，自动退回经典致盲公式；`NightFlag()` 为空也不启用拟真。没有 `Roof` 实体的地图会让查询返回 false，从而按室外处理。
+- **未验证**：`ignorePower` 的实际语义、无屋顶数据地图上的体感、`IsPointUnderAnyRoof` 对多层建筑/门廊的判定范围，以及新增的颜色/凝视/聚光/多灯叠加/夹角/暗适应/后像数值手感均需游戏内实测确认；当前只完成离线静态检查与编译验证。
 
 ## 附近交火防御触发
 
@@ -229,10 +258,15 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 敌人直射眼睛是否 `CmdPinned`：固定 `50%`；余光不掷（不压制）；队友固定压制；
   - 普通致盲喊叫：`blindShout`，默认 25%；
   - 背身惊动喊叫：`blindBackShout`，默认 45%；
-  - 普通敌人致盲投降：`blindAiSurrenderPct`，默认 2%；HVT 必定投降，不掷随机。
+  - 背身惊动喊叫：`blindBackShout`，默认 45%；
+  - 普通敌人致盲投降：`blindAiSurrenderPct`，默认 8%；HVT 必定投降，不掷随机。普通敌人在 `newExposure` 时掷一次，若本次命中被放下武器喊话覆盖（`dropWeapon == true`），判定概率乘 `3.0`（默认 24%）并封顶 100%；未被覆盖时仍按普通概率判定。旧配置里的 `blindAiSurrenderPct=2` 通过 `blindProbabilityV2` 迁移为 8。
   - 普通敌人致盲后退避：`blindRetreatPct`，默认 20%；在 `newExposure` 且未投降/未逮捕/非 HVT 时掷一次；视觉适应触发时也会以 `newExposure=true` 再掷一次（已退避中只延长，不重复掷）；HVT 不掷。
   - 附近敌方开火不掷随机，只按 250ms 时间窗、默认 12m 半径、90° 开火方向范围和 LOS 判定。
-- 语音片段选择：致盲惨叫池 2 段、背身喊叫池 3 段；`index = rng() % count`；若选中片段与上一段全局播放片段相同且池长度 > 1，则改为 `(index + 1) % count`，避免连续重复。语音全局冷却 `2500ms`，同一敌人冷却 `8000ms`；只有成功创建并播放才更新冷却和“上一段”记录。概率判定在进入冷却检查前执行。
+- 放下武器喊话改为自动判定（不再掷概率，设置项 `blindDropWeapon` 默认 true；旧 `blindDropWeaponPct > 0` 迁移为开启，0 迁移为关闭）：条件为 `newExposure && isEnemy && !alreadyStunned`（`now >= exposed.lastStunEndMs`）、距离 `hits[best].distance <= 10m`；已投降敌人在 `Blind_FlushFrame` 开头已被跳过。全队共享 5000ms 冷却，触发喊话后设置 1500ms 覆盖窗口，窗口内其余新曝光敌人直接返回 `dropWeapon = true`（不重复创建语音）；窗口外且冷却中的新曝光返回 false。命令触发时调用 `PlayDropWeaponVoice` 从 4 条喊话中随机选一条（不连续重复），不受普通惨叫/背身喊叫的全局 2500ms 与同目标 8000ms 冷却限制（避免被其他语音挤掉）；`dropWeapon == true` 时本次不再尝试敌人惨叫，否则仍按 `blindShout` 尝试。语音创建失败或静音不改变命令结果（仍返回 true），静音时 `PlaySound` 返回 true 且更新冷却；`g_dropCommandUntilMs` / `g_lastDropCommandMs` 在任务开始或检测到时间倒退时重置。
+- 语音片段选择：致盲惨叫池 2 段、背身喊叫池 3 段、放下武器喊话池 4 段（`dk2ml_vlasers_drop_weapon_1/_2/_4/_5.wav`，均为单声道 48kHz 16-bit）；`index = rng() % count`；若选中片段与上一段全局播放片段相同且池长度 > 1，则改为 `(index + 1) % count`，避免连续重复。惨叫/背身喊叫全局冷却 `2500ms`、同一目标冷却 `8000ms`（`Exposed.lastVoiceMs`）；只有成功创建并播放才更新冷却和“上一段”记录。放下武器喊话成功播放时也会更新 `g_lastVoiceMs` 和 `exposed.lastVoiceMs`（用于避免紧接着叠叫）。概率判定在进入冷却检查前执行。
+- 音频分组开关（`Plugin.cpp` 的 `Audio` 分类）：`soundLightSwitch`、`soundBlindCry`、`soundBackShout`、`soundDropWeapon`，默认均为开启（`1`）。逻辑触发时 `PlaySound`/`Lights_PlaySwitchSound` 先记录回放事件，再检查分组开关；`CreateSound`/`CreateSwitchSound` 在静音时直接返回 true，不创建实体，但冷却与玩法判定保持不变。
+- 回放音频：使用现有 `AddReplayData`（API 3）新增两个独立键，不改动 `era.vlasers`。`era.vlasers.voice`（格式 v1：`u16 version, u32 count`，每条 `i32 timeMs, u8 template(0..8), u32 sourceId`）记录惨叫/背身喊叫/放下武器喊话；`era.vlasers.lightsfx`（格式 v1：`u16 version, u32 count`，每条 `i32 timeMs`）记录灯光开关点击。记录仅在非回放时进行（静音也记录，播放时按当前音频开关决定是否静音）；回放模式下抑制实时创建 mod 音频，改由 `Blind_AudioReplayTick` / `Lights_AudioReplayTick` 按 `GameCommon_m_gameTime` 游标调用 `CreateSound` / `CreateSwitchSound`。游标首次有效帧若时间 >500ms 则跳到当前时间之后（支持跳过/快进不补播历史事件），时间倒退或单帧前进 >5000ms 也直接跳过；`LoadReplay` 重置游标并排序事件，`*_MissionStart` 只清实时记录和游标、保留已加载的回放数据；回放期间 `Blind_SoundTick` 不按实时说话者死亡停止录音回放。旧回放没有这两个键时保持静音。以上回放音频与自动喊话逻辑尚未进行游戏内实测。
+- `Blind_SoundTick` 每帧最多做一次 `EachHuman` 遍历，同时检查全部存活 SoundEmitter 槽位的说话者是否存活；没有存活槽位时直接返回，不会按槽位重复遍历人类列表。SoundEmitter 槽位固定 `kSoundCount = 9`，无堆分配。
 - 已停用的 PanicFire 原型（`BlindPanic.cpp` 当前未接线）若恢复，使用 `uniform_real_distribution<float>` 随机：`angle ∈ [0, 2π)`、`distance ∈ [min(panicMin, panicMax), max(panicMin, panicMax)]` 米、`height ∈ [0.3, 1.5]` 米，生成一个随机弹着点。
 
 ### 灯光渲染数值

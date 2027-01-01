@@ -1,5 +1,7 @@
 // Surrender on dazzle: an arrest target (HVT, Human_Template::isVIP) gives up right after being dazzled so it stops
-// fighting/fleeing and the vanilla arrest order accepts it; regular enemies do so rarely (blindAiSurrenderPct).
+// fighting/fleeing and the vanilla arrest order accepts it; regular enemies do so rarely (blindAiSurrenderPct), with
+// three times the chance when a Drop your weapon shout played.
+#include <algorithm>
 #include <cstdint>
 
 #include "BlindGame.h"
@@ -11,6 +13,7 @@
 namespace {
 
 bool g_surrenderHookReady = false;
+constexpr float kDropWeaponSurrenderMul = 3.0f;
 
 // Runs before Human_Server::Die clears the entity's state: a surrendered target that is killed must not stay
 // flagged as surrendered, or the arrest objective reports it as arrested instead of killed.
@@ -70,14 +73,18 @@ bool Blind_SurrenderInit(const DK2ML_API* api)
     return g_surrenderHookReady;
 }
 
-void Blind_SurrenderAfterDazzle(void* enemy, void* serverHuman, uint32_t id, bool newExposure)
+void Blind_SurrenderAfterDazzle(void* enemy, void* serverHuman, uint32_t id, bool newExposure, bool dropWeapon)
 {
     if (!g_surrenderHookReady || !BlindGame::CanSurrender()) {
         return;
     }
     if (IsArrestTarget(enemy)) {
         SurrenderTarget(serverHuman, enemy, id, true); // arrest targets always give up after a dazzle
-    } else if (newExposure && BlindRollChance(g_settings.blindAiSurrenderPct)) {
-        SurrenderTarget(serverHuman, enemy, id, false); // regular AI: rare, rolled once per new exposure
+    } else if (newExposure) {
+        const float chance = std::clamp(g_settings.blindAiSurrenderPct * (dropWeapon ? kDropWeaponSurrenderMul : 1.0f),
+                                        0.0f, 100.0f);
+        if (BlindRollChance(chance)) {
+            SurrenderTarget(serverHuman, enemy, id, false); // regular AI: rolled once per new exposure
+        }
     }
 }

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
@@ -29,6 +30,7 @@ Settings g_settings;
 
 const char* const kBehaviorModeNames[kBehaviorModeCount] = {"Auto", "Steady on", "Strobe", "Random strobe",
                                                             "Smart auto"};
+const char* const kBlindAlgorithmNames[kBlindAlgorithmCount] = {"Classic", "Realistic"};
 
 namespace {
 
@@ -276,6 +278,15 @@ void LoadSettings()
         s.lightSideCm = ReadFloat(L"lightSideCm", s.lightSideCm, kSideRange);
         LoadLightStyle(L"light", s.light);
         s.blindS = ReadFloat(L"blindS", s.blindS, kBlindRange);
+        const int algorithm = ReadInt(L"blindAlgorithm", -1);
+        if (algorithm >= 0) {
+            s.blindAlgorithm = std::clamp(algorithm, 0, kBlindAlgorithmCount - 1);
+        } else {
+            const int legacyRealistic = ReadInt(L"blindRealistic", -1);
+            if (legacyRealistic >= 0) {
+                s.blindAlgorithm = legacyRealistic != 0 ? kBlindRealistic : kBlindClassic;
+            }
+        }
         s.blindPanic = ReadFloat(L"blindPanic", s.blindPanic, kPanicRange);
         s.blindGlanceMax = static_cast<int>(ReadFloat(L"blindGlanceMax", static_cast<float>(s.blindGlanceMax),
                                                       kGlanceMaxRange));
@@ -284,7 +295,11 @@ void LoadSettings()
         s.blindBackAlert = ReadInt(L"blindBackAlert", s.blindBackAlert) != 0;
         s.blindShout = ReadFloat(L"blindShout", s.blindShout, kShoutRange);
         s.blindBackShout = ReadFloat(L"blindBackShout", s.blindBackShout, kShoutRange);
+        s.blindDropWeapon = ReadInt(L"blindDropWeapon", ReadInt(L"blindDropWeaponPct", 75) > 0 ? 1 : 0) != 0;
         s.blindAiSurrenderPct = ReadFloat(L"blindAiSurrenderPct", s.blindAiSurrenderPct, kAiSurrenderRange);
+        if (ReadInt(L"blindProbabilityV2", 0) == 0 && std::fabs(s.blindAiSurrenderPct - 2.0f) < 0.01f) {
+            s.blindAiSurrenderPct = 8.0f;
+        }
         s.blindRetreatPct = ReadFloat(L"blindRetreatPct", s.blindRetreatPct, kRetreatPctRange);
         s.blindRetreatS = ReadFloat(L"blindRetreatS", s.blindRetreatS, kRetreatRange);
         s.blindStackPct = ReadFloat(L"blindStackPct", s.blindStackPct, kBlindStackRange);
@@ -302,6 +317,10 @@ void LoadSettings()
         s.blindGlanceWindowS = ReadFloat(L"blindGlanceWindowS", s.blindGlanceWindowS, kGlanceWindowRange);
         s.blindAdaptAfterS = ReadFloat(L"blindAdaptAfterS", s.blindAdaptAfterS, kAdaptAfterRange);
         s.blindAdaptWindowS = ReadFloat(L"blindAdaptWindowS", s.blindAdaptWindowS, kAdaptWindowRange);
+        s.soundLightSwitch = ReadInt(L"soundLightSwitch", s.soundLightSwitch) != 0;
+        s.soundBlindCry = ReadInt(L"soundBlindCry", s.soundBlindCry) != 0;
+        s.soundBackShout = ReadInt(L"soundBackShout", s.soundBackShout) != 0;
+        s.soundDropWeapon = ReadInt(L"soundDropWeapon", s.soundDropWeapon) != 0;
         LoadBehaviors(L"visible", s.visibleBehaviors);
         LoadBehaviors(L"nvg", s.nvgBehaviors);
         s.behaviorsAtStart = ReadInt(L"behaviorsAtStart", s.behaviorsAtStart) != 0;
@@ -575,6 +594,16 @@ void AddOptions()
               "light dazzles once per exposure; the Engagement behavior's Strobe keeps re-dazzling. Strobe light in "
               "view without the beam on the eyes (a glance) gives the share set below",
               &g_settings.blindS, kBlindRange.min, kBlindRange.max, "%.2f s");
+    DK2ML_Option algorithm = {sizeof(DK2ML_Option), DK2ML_OPTION_CHOICE, "Blind algorithm",
+                               "Classic: uses the standard blind formula. Realistic: adds daytime roof and outdoor "
+                               "rules, summed multi-light illuminance, auto-focus center boost, dark-adaptation first "
+                               "flash, close-range afterimage, center gaze and light color factors; falls back to "
+                               "Classic if roof data is unavailable",
+                               &g_settings.blindAlgorithm};
+    algorithm.choices = kBlindAlgorithmNames;
+    algorithm.choiceCount = kBlindAlgorithmCount;
+    algorithm.onChange = SaveOption;
+    g_api->AddOption(&algorithm);
     AddOption(DK2ML_OPTION_FLOAT, "Glance blind time",
               "A glance (strobe in view, beam off the eyes) lasts this percent of a direct eye hit's blind",
               &g_settings.blindGlancePct, kGlancePctRange.min, kGlancePctRange.max, "%.0f %%");
@@ -603,13 +632,19 @@ void AddOptions()
               "Percent chance that a newly dazzled human plays a shout (one of two blind cries at random), rolled once "
               "per new exposure; global cooldown 2.5 s, 8 s per enemy; 0 = silent",
               &g_settings.blindShout, kShoutRange.min, kShoutRange.max, "%.0f %%");
+    AddOption(DK2ML_OPTION_BOOL, "Drop weapon shout",
+              "The flashing trooper automatically shouts 'Drop your weapon!' on a new light hit on an enemy within 10 "
+              "m; one shout covers new hits for 1.5 s, and the team waits 5 s between shouts. Direct or glance, skips "
+              "surrendered or already stunned enemies; triples that enemy's surrender chance. Off: no command",
+              &g_settings.blindDropWeapon);
     AddOption(DK2ML_OPTION_FLOAT, "Back-alert shout chance",
               "Percent chance that an enemy newly alerted by a light on its turned back plays a shout (one of three "
               "voice clips at random), rolled once per new exposure; 0 = silent",
               &g_settings.blindBackShout, kShoutRange.min, kShoutRange.max, "%.0f %%");
     AddOption(DK2ML_OPTION_FLOAT, "AI surrender on blind chance",
               "Percent chance that a regular enemy dazzled on a new exposure gives up at once and becomes arrestable; "
-              "0 = off. Arrest targets (HVT) always surrender when dazzled, regardless of this setting",
+              "a Drop your weapon shout uses 3x this chance; 0 = off. Arrest targets (HVT) always surrender "
+              "when dazzled",
               &g_settings.blindAiSurrenderPct, kAiSurrenderRange.min, kAiSurrenderRange.max, "%.0f %%");
     AddOption(DK2ML_OPTION_FLOAT, "Retreat after blind chance",
               "Percent chance that a regular enemy dazzled on a new exposure briefly flees after recovering; 0 = off. "
@@ -656,6 +691,18 @@ void AddOptions()
               "Internal geometry tolerance: height above the feet of the body point the light cone has to cover for "
               "a glance; normally leave at 1.0 m", &g_settings.blindBodyHeightM, kBodyHeightRange.min,
               kBodyHeightRange.max, "%.2f m");
+
+    AddHeader("Audio");
+    AddOption(DK2ML_OPTION_BOOL, "Light switch sounds",
+              "Play the click when a tactical light turns on or off and when automatic strobing starts or stops",
+              &g_settings.soundLightSwitch);
+    AddOption(DK2ML_OPTION_BOOL, "Blind cries", "Play an enemy cry when it is newly dazzled",
+              &g_settings.soundBlindCry);
+    AddOption(DK2ML_OPTION_BOOL, "Back-alert shouts",
+              "Play an enemy shout when it is alerted by a light on its turned back", &g_settings.soundBackShout);
+    AddOption(DK2ML_OPTION_BOOL, "Drop weapon shouts",
+              "Play the trooper's Drop your weapon command when the automatic shout is issued",
+              &g_settings.soundDropWeapon);
 
     AddHeader("Settings import");
     AddButton("Copy previous Light Blind settings",
@@ -721,6 +768,8 @@ void OnFrame(const DK2ML_Event*, void*)
 {
     Blind_FlushFrame();
     Blind_RetreatFrame();
+    Blind_AudioReplayTick();
+    Lights_AudioReplayTick();
     Blind_SoundTick();
     bool capture = Window_WantsInput();
     if (capture != g_capturing && dk2ml::CaptureInput(g_api, capture)) {
@@ -800,6 +849,7 @@ void Settings_Save()
     out.Float(L"lightSideCm", s.lightSideCm);
     SaveLightStyle(out, L"light", s.light);
     out.Float(L"blindS", s.blindS);
+    out.Int(L"blindAlgorithm", s.blindAlgorithm);
     out.Float(L"blindPanic", s.blindPanic);
     out.Float(L"blindGlanceMax", static_cast<float>(s.blindGlanceMax));
     out.Int(L"blindTeammates", s.blindTeammates);
@@ -807,6 +857,7 @@ void Settings_Save()
     out.Int(L"blindBackAlert", s.blindBackAlert);
     out.Float(L"blindShout", s.blindShout);
     out.Float(L"blindBackShout", s.blindBackShout);
+    out.Int(L"blindDropWeapon", s.blindDropWeapon);
     out.Float(L"blindAiSurrenderPct", s.blindAiSurrenderPct);
     out.Float(L"blindRetreatPct", s.blindRetreatPct);
     out.Float(L"blindRetreatS", s.blindRetreatS);
@@ -825,6 +876,11 @@ void Settings_Save()
     out.Float(L"blindGlanceWindowS", s.blindGlanceWindowS);
     out.Float(L"blindAdaptAfterS", s.blindAdaptAfterS);
     out.Float(L"blindAdaptWindowS", s.blindAdaptWindowS);
+    out.Int(L"soundLightSwitch", s.soundLightSwitch);
+    out.Int(L"soundBlindCry", s.soundBlindCry);
+    out.Int(L"soundBackShout", s.soundBackShout);
+    out.Int(L"soundDropWeapon", s.soundDropWeapon);
+    out.Int(L"blindProbabilityV2", 1);
     SaveBehaviors(out, L"visible", s.visibleBehaviors);
     SaveBehaviors(out, L"nvg", s.nvgBehaviors);
     out.Int(L"behaviorsAtStart", s.behaviorsAtStart);
@@ -947,6 +1003,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     }
     if (!Units_AddReplayData(api)) {
         DebugLog("per-trooper switches aren't kept in replays; they start from the start settings");
+    }
+    if (!Blind_AddReplayData(api)) {
+        DebugLog("voice audio isn't kept in replays");
+    }
+    if (!Lights_AddReplayData(api)) {
+        DebugLog("light switch audio isn't kept in replays");
     }
     if (!UnitButton_Init(api)) {
         api->Log("per-trooper buttons unavailable (Modloader API 4 or legacy wheel GUI needed); the toggle key still "

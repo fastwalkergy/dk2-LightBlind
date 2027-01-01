@@ -31,6 +31,27 @@ dk2ml::Fn<void(void*)> Light_Client_Init{"Light_Client::Init"};
 dk2ml::Fn<void(void*)> SoundEmitter_Client_Init{"SoundEmitter_Client::Init", dk2ml::Optional};
 dk2ml::Fn<bool(const Vector3*, const Vector3*, float, const void*, uint32_t, bool)> GameCommon_HasLineOfSight{
     "?HasLineOfSight@GameCommon@@SA_NAEBVVector3@@0MPEBVEntity_Common@@I_N@Z"};
+dk2ml::Enum COL_MOVEMENT_BLOCK{"eCollisionFlags", "COL_MOVEMENT_BLOCK", dk2ml::Optional};
+
+bool GameCommon_IsReplaying()
+{
+    void* client = g_pGameClient ? *g_pGameClient : nullptr;
+    return client && CGAMEFLAG_REPLAYING.Resolved() && GameClient_m_flags.Resolved() &&
+           (GameClient_m_flags(client) & static_cast<uint32_t>(CGAMEFLAG_REPLAYING.Get())) != 0;
+}
+
+bool GameCommon_HasClearSight(const Vector3* eye, const Vector3* dir, float fovDeg, const void* target,
+                              uint32_t visionBlockFlags)
+{
+    if (!GameCommon_HasLineOfSight(eye, dir, fovDeg, target, visionBlockFlags, false)) {
+        return false;
+    }
+    if (COL_MOVEMENT_BLOCK.Resolved() &&
+        !GameCommon_HasLineOfSight(eye, dir, fovDeg, target, static_cast<uint32_t>(COL_MOVEMENT_BLOCK.Get()), false)) {
+        return false;
+    }
+    return true;
+}
 
 // globals
 dk2ml::Global<void*> g_pGameCommon{"g_pGameCommon"};

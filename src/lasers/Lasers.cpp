@@ -368,9 +368,9 @@ void UpdatePost(DK2ML_Regs* regs, void*)
             LightStyle focused = g_settings.light;
             focused.widthDeg = std::clamp(focused.widthDeg * 0.5f, kWidthRange.min, focused.widthDeg);
             focused.rangeM = std::clamp(focused.rangeM * 1.8f, focused.rangeM, kLightRange.max);
-            Lights_Show(human, focused, from, forward, hit + back, (state & kLightStrobing) != 0);
+            Lights_Show(human, focused, from, forward, hit + back, (state & kLightStrobing) != 0, true);
         } else {
-            Lights_Show(human, g_settings.light, from, forward, hit + back, (state & kLightStrobing) != 0);
+            Lights_Show(human, g_settings.light, from, forward, hit + back, (state & kLightStrobing) != 0, false);
         }
     } else {
         Lights_Hide(human);

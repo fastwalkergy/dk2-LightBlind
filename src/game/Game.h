@@ -46,6 +46,8 @@ extern dk2ml::Fn<void*(void* gameClient, const char* templateName, const void* x
 extern dk2ml::Fn<bool(const Vector3* eye, const Vector3* dir, float fovDeg, const void* target, uint32_t flags,
                       bool corners)>
     GameCommon_HasLineOfSight;
+bool GameCommon_HasClearSight(const Vector3* eye, const Vector3* dir, float fovDeg, const void* target,
+                              uint32_t visionBlockFlags);
 extern dk2ml::Fn<void(void* light)> Light_Client_Init;
 // a runtime SoundEmitter template (the weapon light's switch click); CreateRuntimeEntity doesn't call Init
 extern dk2ml::Fn<void(void*)> SoundEmitter_Client_Init;
@@ -148,6 +150,7 @@ inline bool MissionRunning()
 {
     return api->GetGameState() == CGAMESTATE_RUNNING.Get();
 }
+bool GameCommon_IsReplaying();
 
 // The game takes no hotkeys while the chat box is shown.
 inline bool ChatOpen()

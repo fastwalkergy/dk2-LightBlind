@@ -24,12 +24,16 @@ Door Kickers 2 模组：**era's Lights and Lasers** 的 Light Blind 改版——
 
 - **常亮灯光**：每次暴露致盲一次；交战行为的 **频闪** 会在光束持续照眼时反复致盲
 - **余光**：频闪灯光出现在敌人视野中但光束未命中眼睛时，造成部分致盲，每次闪光窗口内限定目标数量
+- **致盲算法**：设置中提供「经典 / 拟真」选项，默认「拟真」。经典使用标准公式；拟真白天用游戏自带的屋顶数据区分室内外：屋顶下（室内）约 6 折，露天只保留直接照眼（余光无效），多灯照度相加，按 1.8 米参考距离和偏离光束中心衰减，自动聚光会提高中心光强；此外还模拟夜/暗处首次闪光的暗适应加成、近距离首次直接照眼的后像、中心凝视略强、冷白略强/暖红略弱；屋顶数据不可用时自动回退到经典公式
 - **距离衰减**：默认 2 米内满时长，灯光射程边缘剩 40%
-- **多灯叠加**：同一目标被多个队友的灯同时有效照射时，每多一盏灯额外增加 50% 致盲时长（可调，0 = 关闭，最高 3 倍；只统计真正照到目标的灯）
+- **多灯叠加**：同一目标被多个队友的灯同时有效照射时，每多一盏灯额外增加 50% 致盲时长（可调，0 = 关闭，最高 3 倍；只统计真正照到目标的灯）；多盏灯从不同方向夹击时另有角度加成（最高 +25%，标准与拟真模式均生效，`Extra blind per extra light %` 为 0 时关闭）
 - **背身惊动**：灯光照到背对的敌人时会惊动它，使其转身调查灯光来源（可关闭）
 - **喊叫**：只在新暴露/新致盲时判定，正面默认 25%、背身惊动默认 45%，分别从两段、三段语音中随机且不连续重复；全局至少间隔 2.5 秒、同一敌人至少间隔 8 秒；敌人死亡时声音立即停止
+- **放下武器喊话**：新的灯光命中 10 米内敌人时（直射或余光均可），开灯队员自动从 4 条随机英文语音中喊出“Drop your weapon!”；已投降或仍处于致盲中的敌人不重复喊；全队 5 秒内最多喊一次，一次喊话覆盖 1.5 秒内的新命中并共享 3 倍投降概率加成；可在设置中开关
+- **音频开关**：设置中新增「音频」分类，可分别关闭灯光开关音、致盲惨叫、背身惊动喊叫和放下武器喊话；关闭音效只静音，不改变对应的玩法判定
+- **回放音频**：语音与灯光开关音会随任务记录写入回放文件，观看回放时按原时刻和原片段重放；旧回放没有音频数据时保持静音
 - **队友致盲与护目镜**：默认只致盲敌人；开启队友致盲后，队友可佩戴护目镜，免疫余光且直射眼睛时长减半
-- **逮捕目标投降**：HVT 等可逮捕目标被灯光致盲后会立即停止战斗并原地切换到待逮捕状态，可直接下达逮捕，不必近战；普通敌人每次新暴露有极小概率（默认 2%，可调，0 = 关闭）同样投降并停在原地
+- **逮捕目标投降**：HVT 等可逮捕目标被灯光致盲后会立即停止战斗并原地切换到待逮捕状态，可直接下达逮捕，不必近战；普通敌人每次新暴露默认有 8% 概率投降并停在原地，若本次命中被“Drop your weapon!”喊话覆盖则按 3 倍（默认 24%）判定（可调，0 = 关闭）
 - **致盲后退避**：普通敌人每次新暴露被致盲时，默认有 20% 概率在眩晕结束后短暂逃跑约 2 秒，然后恢复原行为（可调或关闭）；HVT、已投降/被逮捕目标和队友不参与，相关游戏行为不可用时自动禁用
 - **附近交火自动防御**：交战行为除了瞄准或开火外，附近敌人朝这边开火且视线未被墙阻挡时也会自动启动（默认半径 12 米，可调或关闭）；沿用原来的自动/常亮/频闪模式与保持时间
 - **音效**：灯光实际开启/关闭时以及交战自动爆闪开始与结束时播放开关提示音；持续频闪不重复播放
@@ -77,12 +81,16 @@ Shine a tactical light into an enemy's eyes and it applies the game's own flashb
 
 - **Steady light**: dazzles once per exposure; the Engagement behavior's **Strobe** keeps re-dazzling while the beam stays on the eyes
 - **Glance**: a strobing light seen in view without the beam on the eyes gives a share of the blind, limited to a few targets per flash window
+- **Blind algorithm**: choose **Classic** or **Realistic** in the settings (default: Realistic). Classic uses the standard formula. Realistic uses the game's roof data for daytime: under a roof the blind is about 60%; outdoors only direct eye hits count (glances are ignored), multiple lights add together, distance and off-center falloff apply, and auto focus boosts center intensity. It also models a dark-adaptation bonus on first flash in darkness, a short afterimage on close first direct hits, and slightly stronger center gaze and cool light (weaker warm/red); if roof data is unavailable it falls back to Classic
 - **Distance falloff**: full duration within 2 m, 40% left at the light's range edge by default
-- **Multi-light stacking**: each additional trooper light actually dazzling the same target adds 50% blind time (adjustable, 0 = off, capped at 3x)
+- **Multi-light stacking**: each additional trooper light actually dazzling the same target adds 50% blind time (adjustable, 0 = off, capped at 3x); lights from different directions add an angle bonus up to +25%, in both standard and realistic modes, disabled when `Extra blind per extra light %` is 0
 - **Back-lit alert**: a light covering an enemy's turned back alerts it and it turns to investigate the light (can be turned off)
 - **Shout**: rolled only on a new exposure / new blind; 25% by default when dazzled and 45% when alerted by a light on the turned back, picked at random without immediate repeats from two blind cries / three shouts; global cooldown 2.5 s, 8 s per enemy; the voice stops as soon as the enemy dies
+- **Drop weapon command**: when a new light hit lands on an enemy within 10 m (direct or glance), the flashing trooper automatically shouts "Drop your weapon!" using one of four random English voice clips; surrendered or still-stunned enemies are skipped; the team shouts at most once every 5 s, and one shout covers new hits for 1.5 s and gives them the 3x surrender chance; adjustable in settings
+- **Audio toggles**: a new Audio section lets you turn off the light switch sound, blind cries, back-alert shouts and drop-weapon shouts individually; muting only silences audio and does not change gameplay checks
+- **Replay audio**: voice clips and light switch clicks are saved in the replay file and replayed at their recorded times with the same clips; older replays without audio data stay silent
 - **Teammates & goggles**: enemies only by default; when teammate blinding is enabled, teammates can wear goggles to ignore glances and take half the time from a direct eye hit
-- **Arrest targets surrender**: an arrest target (HVT) dazzled by the light immediately stops fighting and switches to a stationary arrest-ready state, so it can be arrested without melee; regular enemies have a small chance (2% by default, adjustable, 0 = off) to surrender and stay in place on each new exposure
+- **Arrest targets surrender**: an arrest target (HVT) dazzled by the light immediately stops fighting and switches to a stationary arrest-ready state, so it can be arrested without melee; regular enemies have an 8% chance by default to surrender and stay in place on each new exposure, or 3x that chance (24% by default) when covered by a Drop your weapon shout; adjustable, 0 = off
 - **Retreat after dazzle**: a regular enemy dazzled on a new exposure has a 20% chance by default to briefly flee for about 2 s after its stun ends, then return to normal behavior (adjustable or off); HVT, surrendered/arrested targets and teammates are unaffected, and the feature disables itself if the needed game behavior is unavailable
 - **Nearby fire defense**: the Engagement behavior also starts when an enemy fires nearby toward this side with a clear line of sight (12 m radius by default, adjustable or off), even if the trooper is not aiming or shooting; it keeps the same mode and hold time
 - **Sound**: a switch click plays when the physical light turns on/off and when the automatic engagement strobe starts and stops; continuous strobing stays silent

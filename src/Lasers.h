@@ -111,6 +111,14 @@ enum BehaviorMode {
 
 extern const char* const kBehaviorModeNames[kBehaviorModeCount];
 
+enum BlindAlgorithm {
+    kBlindClassic,
+    kBlindRealistic,
+    kBlindAlgorithmCount
+};
+
+extern const char* const kBlindAlgorithmNames[kBlindAlgorithmCount];
+
 // Strobe or hold on the laser/light while engaging (Engagement.cpp). One set per view.
 struct Behaviors {
     bool onLaser = false;
@@ -153,6 +161,7 @@ struct Settings {
     float lightSideCm = 3.5f;
     LightStyle light;
     float blindS = 1.5f;     // seconds an enemy the light shines on stays stunned; 0 = off
+    int blindAlgorithm = kBlindRealistic; // Classic or Realistic blind model
     float blindPanic = 25.0f; // % chance a newly dazzled enemy with a ready gun fires wildly before being stunned
     int blindGlanceMax = 2;   // most targets dazzled by a glance (strobe in view, off the eyes) per 300 ms; 0 = no limit
     bool blindTeammates = false; // also blind the player's own troopers; off: enemies only, like the flashbang
@@ -160,7 +169,8 @@ struct Settings {
     bool blindBackAlert = true; // a light on a turned back alerts the enemy (it investigates the light)
     float blindShout = 25.0f; // % chance a newly dazzled human plays a shout
     float blindBackShout = 45.0f; // % chance an enemy newly alerted by its lit back plays a shout
-    float blindAiSurrenderPct = 2.0f; // % chance a regular enemy blinded on a new exposure surrenders (HVT always does)
+    bool blindDropWeapon = true; // flashing trooper automatically shouts "Drop your weapon!" on a new exposure
+    float blindAiSurrenderPct = 8.0f; // % chance a regular enemy blinded on a new exposure surrenders (HVT always does)
     float blindRetreatPct = 20.0f;    // % chance a regular enemy blinded on a new exposure briefly flees
     float blindRetreatS = 2.0f;       // s fleeing after the stun ends
     float blindStackPct = 50.0f;     // % extra blind time per extra light on the same target; 0 = off, total capped at 3x
@@ -182,6 +192,10 @@ struct Settings {
     Behaviors nvgBehaviors{true, false, kBehaviorSteady, false, true, 0.15f, 0.75f};          // with night vision
     bool behaviorsAtStart = false;
     bool behaviorsOn = true;       // per mission, not saved
+    bool soundLightSwitch = true;  // play the light switch click
+    bool soundBlindCry = true;     // play enemy blind cries
+    bool soundBackShout = true;    // play back-alert shouts
+    bool soundDropWeapon = true;   // play trooper drop-weapon commands
     bool debugLog = false;         // detailed mod event logs; off by default
 };
 
@@ -224,14 +238,16 @@ struct Vector3;
 }
 
 bool Lights_Init(const DK2ML_API* api);
-// reachM: distance to the wall along the beam; strobing: the Engagement behavior's strobe is showing the light
+// reachM: distance to the wall along the beam; strobing: the Engagement behavior's strobe is showing the light; focused: auto beam focus is active
 void Lights_Show(void* human, const LightStyle& style, const game::Vector3& from, const game::Vector3& forward,
-                 float reachM, bool strobing);
+                 float reachM, bool strobing, bool focused);
 void Lights_UpdateOverheat(void* human, bool overheated);
 void Lights_Hide(void* human);
 void Lights_Remove(void* human); // trooper dead or deleted
 void Lights_MissionStart();
 void Lights_PlaySwitchSound(); // the weapon light's toggle click (a one-shot runtime SoundEmitter)
+void Lights_AudioReplayTick(); // per frame while replaying: plays recorded switch clicks
+bool Lights_AddReplayData(const DK2ML_API* api); // switch click events kept in replay files
 void Lights_NotifyActive(void* human, bool active, bool strobing); // clicks once on off/steady/strobe state changes
 bool LightDelay_Gate(void* human, bool requested, int nowMs);
 void LightDelay_Forget(void* human);
@@ -246,12 +262,14 @@ void StrobeHeat_MissionStart();
 // Enemies facing the light's cone (and in its line of sight) get the game's own stun state, as from a flashbang.
 // Steady light: one dazzle per exposure. Engagement behavior's strobe: re-dazzles while it shines on the face.
 void Blind_AddLight(void* human, const game::Vector3& from, const game::Vector3& aim, const LightStyle& style,
-                    bool strobing);
+                    bool strobing, bool focused);
 void Blind_FlushFrame(); // processes the lights collected during this frame
 void Blind_Forget(void* human); // entity deleted: drop its exposure timestamps
 void Blind_MissionStart();
 bool Blind_SurrenderInit(const DK2ML_API* api); // hooks Human_Server::Die to clear surrender on death
 void Blind_SoundTick(); // per frame: stops a voice emitter once its speaker dies
+void Blind_AudioReplayTick(); // per frame while replaying: plays recorded voice events
+bool Blind_AddReplayData(const DK2ML_API* api); // voice events kept in replay files
 void Blind_RetreatFrame(); // per frame: restores enemies whose temporary flee has ended
 void Blind_LogStatus(); // init: logs whether the server names resolved
 
