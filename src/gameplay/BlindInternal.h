@@ -15,6 +15,10 @@ constexpr float kLosFovDeg = 120.0f; // HasLineOfSight also tests the angle: wid
 struct Exposed {
     int lastLitMs = -1000000;      // last frame the light was on the enemy's face
     int lastStunMs = -1000000;     // last CmdStun / panic fire call
+    int lastStunEndMs = -1000000;  // expected end of the last CmdStun
+    int continuousSinceMs = -1000000; // start of continuous strobe exposure
+    int lastStrobeMs = -1000000;   // last frame hit by a strobing light
+    int adaptUntilMs = -1000000;   // no new stuns until this time
     bool pinThisExposure = false;  // whether CmdPinned applies during this exposure
     int lastLosCheckMs = -1000000; // last frame LOS was confirmed while already exposed
     int lastBackMs = -1000000;     // last frame the light was on the enemy's back

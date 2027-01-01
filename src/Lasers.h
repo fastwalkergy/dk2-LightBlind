@@ -60,6 +60,7 @@ constexpr Range kBackRange{0.0f, 50.0f};   // cm
 constexpr Range kSideRange{-10.0f, 10.0f}; // cm, right positive
 constexpr Range kBrightnessRange{0.25f, 8.0f};
 constexpr Range kLightRange{2.0f, 25.0f};   // m
+constexpr Range kFocusDistanceRange{3.0f, 20.0f}; // m
 constexpr Range kWidthRange{10.0f, 120.0f}; // degrees
 constexpr Range kFlickerRange{0.0f, 3.0f};
 constexpr Range kLightDelayRange{0.0f, 1.0f}; // s, off -> on switch delay
@@ -91,11 +92,22 @@ constexpr Range kEyeHeightRange{1.2f, 2.0f};      // m
 constexpr Range kBodyHeightRange{0.2f, 2.0f};     // m
 constexpr Range kMinIntervalRange{0.05f, 2.0f};   // s
 constexpr Range kGlanceWindowRange{0.05f, 2.0f};  // s
+constexpr Range kStrobeHeatRange{1.0f, 30.0f};    // s
+constexpr Range kStrobeCoolRange{2.0f, 30.0f};    // s
+constexpr Range kAdaptAfterRange{0.0f, 10.0f};    // s, 0 = off
+constexpr Range kAdaptWindowRange{0.25f, 5.0f};   // s
 
 // IR lasers show only in the NVG view, visible ones only outside it, the light in both.
 enum Kind { kVisibleLaser, kIrLaser, kLight, kBehaviors, kKindCount };
 
-enum BehaviorMode { kBehaviorAuto, kBehaviorSteady, kBehaviorStrobe, kBehaviorRandomStrobe, kBehaviorModeCount };
+enum BehaviorMode {
+    kBehaviorAuto,
+    kBehaviorSteady,
+    kBehaviorStrobe,
+    kBehaviorRandomStrobe,
+    kBehaviorSmartAuto,
+    kBehaviorModeCount
+};
 
 extern const char* const kBehaviorModeNames[kBehaviorModeCount];
 
@@ -131,6 +143,11 @@ struct Settings {
     bool lightDelayBySkill = true; // Assault Shooting skill controls how fast a light switches on
     float lightDelaySlowS = 0.30f; // delay for the lowest Assault Shooting skill
     float lightDelayFastS = 0.08f; // delay for the highest Assault Shooting skill
+    bool lightAutoFocus = true;    // narrow and extend the beam for distant visible targets
+    float lightFocusDistanceM = 8.0f; // m
+    bool strobeHeatEnabled = true; // continuous tactical-light strobing heats up and falls back to steady
+    float strobeHeatMaxS = 7.0f;   // continuous strobe seconds from cold to overheat
+    float strobeCoolS = 6.0f;      // seconds from full heat to cold while not strobing
     float lightHeightCm = 1.0f; // default light position
     float lightBackCm = 4.0f;
     float lightSideCm = 3.5f;
@@ -159,6 +176,8 @@ struct Settings {
     float blindBodyHeightM = 1.0f;   // body point height above the origin the light cone has to cover for a glance
     float blindMinIntervalS = 0.2f;  // minimum time between re-dazzles of the same human (strobe)
     float blindGlanceWindowS = 0.3f; // glance budget window: Glance targets per flash counts per this many seconds
+    float blindAdaptAfterS = 4.0f;   // continuous strobe seconds before a human adapts; 0 = off
+    float blindAdaptWindowS = 1.0f;  // recovery window after the current stun ends
     Behaviors visibleBehaviors{false, true, kBehaviorStrobe, false, true, 0.15f, 1.0f, 5.0f}; // without night vision
     Behaviors nvgBehaviors{true, false, kBehaviorSteady, false, true, 0.15f, 0.75f};          // with night vision
     bool behaviorsAtStart = false;
@@ -208,6 +227,7 @@ bool Lights_Init(const DK2ML_API* api);
 // reachM: distance to the wall along the beam; strobing: the Engagement behavior's strobe is showing the light
 void Lights_Show(void* human, const LightStyle& style, const game::Vector3& from, const game::Vector3& forward,
                  float reachM, bool strobing);
+void Lights_UpdateOverheat(void* human, bool overheated);
 void Lights_Hide(void* human);
 void Lights_Remove(void* human); // trooper dead or deleted
 void Lights_MissionStart();
@@ -216,6 +236,11 @@ void Lights_NotifyActive(void* human, bool active, bool strobing); // clicks onc
 bool LightDelay_Gate(void* human, bool requested, int nowMs);
 void LightDelay_Forget(void* human);
 void LightDelay_MissionStart();
+
+// --- lasers/StrobeHeat.cpp ---
+bool StrobeHeat_Update(void* human, bool wantStrobe, int nowMs, bool* overheated);
+void StrobeHeat_Forget(void* human);
+void StrobeHeat_MissionStart();
 
 // --- gameplay/Blind.cpp ---
 // Enemies facing the light's cone (and in its line of sight) get the game's own stun state, as from a flashbang.
@@ -233,6 +258,7 @@ void Blind_LogStatus(); // init: logs whether the server names resolved
 // --- lasers/Engagement.cpp ---
 bool Engagement_Init(const DK2ML_API* api);
 bool Engagement_Active(void* human, const Behaviors& behaviors); // fired, or aimed at a seen enemy, within holdS
+bool Engagement_FocusActive(void* human, bool lightOn, int nowMs); // distant visible target: use focused beam
 bool Engagement_StrobeOn(void* human, float strobeHz); // the strobe's phase, offset per trooper
 bool Engagement_RandomStrobeOn(void* human, float minHz, float maxHz); // random strobe, varies per cycle
 int Engagement_EffectiveMode(void* human, int mode, bool engaging); // resolves Auto to Strobe or Random strobe

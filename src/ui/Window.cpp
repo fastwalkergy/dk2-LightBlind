@@ -390,6 +390,15 @@ bool DrawLightsTab()
             changed = true;
         }
     }
+    changed |= imgui::Checkbox("Auto beam focus", &s.lightAutoFocus);
+    if (s.lightAutoFocus) {
+        changed |= Slider("Focus distance", &s.lightFocusDistanceM, kFocusDistanceRange, "%.0f m");
+    }
+    changed |= imgui::Checkbox("Strobe thermal limit", &s.strobeHeatEnabled);
+    if (s.strobeHeatEnabled) {
+        changed |= Slider("Strobe heat capacity", &s.strobeHeatMaxS, kStrobeHeatRange, "%.1f s");
+        changed |= Slider("Strobe cooling time", &s.strobeCoolS, kStrobeCoolRange, "%.1f s");
+    }
     EndSection();
     BeginSection("Light position (guns without their own)");
     changed |= DrawPosition("light", "Behind muzzle", &s.lightHeightCm, &s.lightBackCm, &s.lightSideCm);
@@ -591,11 +600,11 @@ bool DrawBehaviors(const char* title, const char* id, Behaviors& b)
         sprintf_s(label, "Nearby fire radius##%s", id);
         changed |= Slider(label, &b.defendRadiusM, kDefendRadiusRange, "%.0f m");
     }
-    if (b.mode == kBehaviorStrobe || b.mode == kBehaviorAuto) {
+    if (b.mode == kBehaviorStrobe || b.mode == kBehaviorAuto || b.mode == kBehaviorSmartAuto) {
         sprintf_s(label, "Strobe speed##%s", id);
         changed |= Slider(label, &b.strobeHz, kStrobeRange, "%.1f Hz");
     }
-    if (b.mode == kBehaviorRandomStrobe || b.mode == kBehaviorAuto) {
+    if (b.mode == kBehaviorRandomStrobe || b.mode == kBehaviorAuto || b.mode == kBehaviorSmartAuto) {
         sprintf_s(label, "Random strobe min Hz##%s", id);
         changed |= Slider(label, &b.strobeRandomMinHz, kRandomStrobeRange, "%.1f Hz");
         sprintf_s(label, "Random strobe max Hz##%s", id);

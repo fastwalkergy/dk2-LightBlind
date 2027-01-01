@@ -18,6 +18,8 @@ constexpr uint64_t kFaked = 8; // visible laser view
 constexpr uint64_t kLaserOn = 16;
 constexpr uint64_t kLightOn = 32;
 constexpr uint64_t kLightStrobing = 64; // the light is on because the Engagement strobe is showing it (for Blind.cpp)
+constexpr uint64_t kLightFocused = 128; // distant visible target: use focused beam style
+constexpr uint64_t kLightOverheated = 256; // strobing is unavailable until the light cools down
 
 // Restored through the saved pointer: g_pGameCommon also points at the server.
 bool* FlagIn(uint64_t slot)
@@ -273,18 +275,26 @@ int UpdatePre(DK2ML_Regs* regs, void*)
                     Units_On(human, kBehaviors) && Engagement_Active(human, behaviors);
     const int mode = Engagement_EffectiveMode(human, behaviors.mode, engaging);
     bool laserOn = Shown(human, MakeKind(false, irView), Guns_HasLaser(human), engaging, behaviors, mode);
+    const bool hasLight = Guns_HasLight(human);
     bool lightRequested = LightRequested(human, engaging, behaviors);
     int nowMs = 0;
     if (void* gameClient = *game::g_pGameClient) {
         nowMs = game::GameCommon_m_gameTime(gameClient);
     }
     const bool lightReady = LightDelay_Gate(human, lightRequested, nowMs);
-    bool lightOn = lightReady && Shown(human, kLight, Guns_HasLight(human), engaging, behaviors, mode);
-    bool lightStrobing = engaging && behaviors.onLight && IsStrobeMode(mode);
+    const bool wantsStrobe = lightRequested && lightReady && engaging && behaviors.onLight && hasLight &&
+                             IsStrobeMode(mode);
+    bool overheat = false;
+    const bool strobeAllowed = StrobeHeat_Update(human, wantsStrobe, nowMs, &overheat);
+    const int lightMode = wantsStrobe && !strobeAllowed ? kBehaviorSteady : mode;
+    bool lightOn = lightReady && Shown(human, kLight, hasLight, engaging, behaviors, lightMode);
+    bool lightStrobing = engaging && behaviors.onLight && IsStrobeMode(lightMode);
+    bool lightFocused = Engagement_FocusActive(human, lightOn, nowMs);
     Lights_NotifyActive(human, lightRequested && lightReady, lightStrobing);
     bool need = laserOn || lightOn;
     uint64_t state = (*night ? kWasNight : 0) | (*nvg ? kWasNvg : 0) | (laserOn ? kLaserOn : 0) |
-                     (lightOn ? kLightOn : 0) | (lightStrobing ? kLightStrobing : 0);
+                     (lightOn ? kLightOn : 0) | (lightStrobing ? kLightStrobing : 0) |
+                     (lightFocused ? kLightFocused : 0) | (overheat ? kLightOverheated : 0);
 
     void* item = game::Human_Client_m_pEquippedItem(human);
     if (need && Guns_IsFirearm(human) && !game::EqpFirearm_Template_hasLaser(item)) {
@@ -329,6 +339,7 @@ void UpdatePost(DK2ML_Regs* regs, void*)
         Lights_Remove(human);
         return;
     }
+    Lights_UpdateOverheat(human, (state & kLightOverheated) != 0);
     if (!(state & (kLaserOn | kLightOn)) || !RayShown(ray)) {
         Lights_Hide(human);
         return;
@@ -353,7 +364,14 @@ void UpdatePost(DK2ML_Regs* regs, void*)
         game::Vector3 from{middle.x - forward.x * behind + lightRight.x * lightSide,
                            middle.y - forward.y * behind + at.heightCm / 100.0f,
                            middle.z - forward.z * behind + lightRight.z * lightSide};
-        Lights_Show(human, g_settings.light, from, forward, hit + back, (state & kLightStrobing) != 0);
+        if (state & kLightFocused) {
+            LightStyle focused = g_settings.light;
+            focused.widthDeg = std::clamp(focused.widthDeg * 0.5f, kWidthRange.min, focused.widthDeg);
+            focused.rangeM = std::clamp(focused.rangeM * 1.8f, focused.rangeM, kLightRange.max);
+            Lights_Show(human, focused, from, forward, hit + back, (state & kLightStrobing) != 0);
+        } else {
+            Lights_Show(human, g_settings.light, from, forward, hit + back, (state & kLightStrobing) != 0);
+        }
     } else {
         Lights_Hide(human);
     }

@@ -34,8 +34,12 @@ Door Kickers 2 模组：**era's Lights and Lasers** 的 Light Blind 改版——
 - **附近交火自动防御**：交战行为除了瞄准或开火外，附近敌人朝这边开火且视线未被墙阻挡时也会自动启动（默认半径 12 米，可调或关闭）；沿用原来的自动/常亮/频闪模式与保持时间
 - **音效**：灯光实际开启/关闭时以及交战自动爆闪开始与结束时播放开关提示音；持续频闪不重复播放
 - **开灯响应速度**：战术灯从按下到实际亮起有短暂启动延迟，由队员的突击射击（Assault Shooting）天赋与军衔决定，天赋/军衔越高开灯越快（默认 0.30–0.08 秒，可调或关闭）；每名队员的延迟在任务开始时计算一次并缓存
+- **自动聚光**：灯亮时若最近可见目标距离达到设定值（默认 8 米），光束自动收窄并延长射程（默认约为 25°/18 米）；近距离或没有可见目标时恢复宽光；无需快捷键，可关闭或调整距离
+- **智能自动模式（Smart auto）**：单个远目标使用常亮；多个目标或 6 米内近目标使用频闪/随机频闪（50/50，沿用 Auto 的随机选择）；每次交战只选择一次，原 Auto 的纯随机逻辑保持不变
+- **频闪过热**：战术灯持续频闪会积热，默认连续 7 秒后过热并自动退回常亮，直到热量降到 35% 以下才能重新频闪（满热后约 3.9 秒）；正常常亮和激光不受影响；过热队员头顶会显示一个小型橙色警告标志，可关闭该限制
+- **致盲适应与退避**：同一目标被持续频闪约 4 秒后触发视觉适应，当前眩晕结束后会有约 1 秒恢复窗口，期间不会被再次致盲，并按现有退避概率尝试脱离光束（可关闭适应或调长时间）
 
-默认致盲时长 1.5 秒，将「灯光致盲 / Light blinds」设为 0 可关闭全部致盲效果。其余参数（余光比例、朝向角、眼睛命中半径、距离衰减、喊叫、背身惊动、多灯叠加加成、普通敌人致盲投降概率、致盲后退避概率与时长、附近开火防御半径等）均可在 Modloader 设置中调整。
+默认致盲时长 1.5 秒，将「灯光致盲 / Light blinds」设为 0 可关闭全部致盲效果。其余参数（余光比例、朝向角、眼睛命中半径、距离衰减、喊叫、背身惊动、多灯叠加加成、普通敌人致盲投降概率、致盲后退避概率与时长、附近开火防御半径、频闪过热与视觉适应参数等）均可在 Modloader 设置中调整。
 
 ### 安装
 
@@ -83,8 +87,12 @@ Shine a tactical light into an enemy's eyes and it applies the game's own flashb
 - **Nearby fire defense**: the Engagement behavior also starts when an enemy fires nearby toward this side with a clear line of sight (12 m radius by default, adjustable or off), even if the trooper is not aiming or shooting; it keeps the same mode and hold time
 - **Sound**: a switch click plays when the physical light turns on/off and when the automatic engagement strobe starts and stops; continuous strobing stays silent
 - **Light switch response**: tactical lights take a brief moment to switch on, based on the trooper's Assault Shooting innate ability and rank: higher skill/rank switches faster (0.30–0.08 s by default, adjustable or off); each trooper's delay is computed once and cached at mission start
+- **Auto beam focus**: while the light is on, a nearest visible target at or beyond the focus distance (8 m by default) automatically narrows the beam and extends its range (about 25°/18 m by default); close targets or no visible target keep the wide beam; no hotkey, adjustable or off
+- **Smart auto mode**: one distant target stays steady; multiple targets or a target within 6 m use strobe/random strobe (50/50, reusing Auto's random choice); the choice is fixed per engagement and the old Auto stays purely random
+- **Strobe heat limit**: continuous tactical-light strobing builds heat; by default after 7 s of continuous strobing the light overheats and falls back to steady on until heat drops to 35% (about 3.9 s from full heat); steady light and lasers are unaffected; an overheated trooper shows a small orange warning marker above their head, and the limit can be turned off
+- **Visual adaptation and retreat**: continuously strobing the same target for about 4 s triggers visual adaptation: after the current stun ends there is a 1 s recovery window in which the target cannot be re-dazzled, and it rolls the existing retreat chance to break away from the beam; adaptation can be turned off or adjusted
 
-Blinding lasts 1.5 s by default; set **Light blinds** to 0 to turn it off. Glance share, facing cone, eye-hit radius, distance falloff, shouts, back-lit alert, multi-light stacking bonus, regular-enemy surrender chance, retreat-after-dazzle chance/time, nearby-fire defense radius and more are all adjustable in the Modloader settings.
+Blinding lasts 1.5 s by default; set **Light blinds** to 0 to turn it off. Glance share, facing cone, eye-hit radius, distance falloff, shouts, back-lit alert, multi-light stacking bonus, regular-enemy surrender chance, retreat-after-dazzle chance/time, nearby-fire defense radius, strobe heat/adaptation settings and more are all adjustable in the Modloader settings.
 
 ### Installation
 

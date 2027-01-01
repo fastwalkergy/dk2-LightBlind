@@ -29,6 +29,7 @@ int g_glanceUsed = 0;     // glances applied in this window
 constexpr float kEyeConeScale = 0.6f;
 constexpr float kDirectPinPct = 50.0f;
 constexpr int kMaxBlindLights = 32;
+constexpr int kStrobeContinuityGapMs = 500; // covers the 250 ms off half of a 2 Hz strobe with frame margin
 
 struct BlindLightSource {
     uint32_t trooperId = 0;
@@ -250,6 +251,11 @@ void Blind_FlushFrame()
     const int minIntervalMs = static_cast<int>(std::clamp(g_settings.blindMinIntervalS, 0.0f, 10.0f) * 1000.0f);
     const int losRecheckMs = std::clamp(exposureGapMs / 2, 20, 150);
     const float stackPct = std::clamp(g_settings.blindStackPct, 0.0f, 100.0f);
+    const int adaptAfterMs = static_cast<int>(
+        std::clamp(g_settings.blindAdaptAfterS, kAdaptAfterRange.min, kAdaptAfterRange.max) * 1000.0f);
+    const int adaptWindowMs = static_cast<int>(
+        std::clamp(g_settings.blindAdaptWindowS, kAdaptWindowRange.min, kAdaptWindowRange.max) * 1000.0f);
+    const bool adaptEnabled = adaptAfterMs > 0 && adaptWindowMs > 0;
 
     struct TargetHit {
         int lightIndex;
@@ -365,7 +371,14 @@ void Blind_FlushFrame()
         }
 
         Exposed& exposed = g_exposed[id];
-        const bool newExposure = now < exposed.lastLitMs || now - exposed.lastLitMs > exposureGapMs;
+        const bool timeRewind = now < exposed.lastLitMs;
+        if (timeRewind) {
+            exposed.continuousSinceMs = now;
+            exposed.lastStrobeMs = -1000000;
+            exposed.lastStunEndMs = -1000000;
+            exposed.adaptUntilMs = -1000000;
+        }
+        const bool newExposure = timeRewind || now - exposed.lastLitMs > exposureGapMs;
         const bool useCachedLos =
             !newExposure && now >= exposed.lastLosCheckMs && now - exposed.lastLosCheckMs < losRecheckMs;
         if (!useCachedLos) {
@@ -418,8 +431,43 @@ void Blind_FlushFrame()
         const int appliedRefreshMs = std::max(boostedMs / 2, minIntervalMs);
         const bool inRefresh = anyStrobe && now >= exposed.lastStunMs && now - exposed.lastStunMs < appliedRefreshMs;
         const bool adapted = !anyStrobe && !newExposure;
+        if (anyStrobe) {
+            if (timeRewind || exposed.continuousSinceMs < 0 || exposed.lastStrobeMs < 0 ||
+                now < exposed.lastStrobeMs || now - exposed.lastStrobeMs > kStrobeContinuityGapMs) {
+                exposed.continuousSinceMs = now;
+            }
+            exposed.lastStrobeMs = now;
+        } else if (newExposure || exposed.continuousSinceMs < 0) {
+            exposed.continuousSinceMs = now;
+        }
+        if (!adaptEnabled && exposed.adaptUntilMs != -1000000) {
+            exposed.adaptUntilMs = -1000000;
+        }
+        if (adaptEnabled && exposed.adaptUntilMs != -1000000) {
+            if (now < exposed.adaptUntilMs) {
+                exposed.lastLitMs = now;
+                return true;
+            }
+            exposed.adaptUntilMs = -1000000;
+            exposed.continuousSinceMs = now;
+        }
         if (inRefresh || adapted) {
             exposed.lastLitMs = now;
+            return true;
+        }
+        if (adaptEnabled && anyStrobe && exposed.continuousSinceMs >= 0 &&
+            now >= exposed.continuousSinceMs && now - exposed.continuousSinceMs >= adaptAfterMs) {
+            const int continuousMs = now - exposed.continuousSinceMs;
+            exposed.adaptUntilMs = std::max(now, exposed.lastStunEndMs) + adaptWindowMs;
+            exposed.continuousSinceMs = now;
+            exposed.lastLitMs = now;
+            void* serverHuman = BlindGame::GetEntityHuman(server, id);
+            if (isEnemy && serverHuman) {
+                const int remainingStunMs = std::max(exposed.lastStunEndMs - now, 0);
+                Blind_RetreatAfterDazzle(serverHuman, id, true, remainingStunMs, now);
+            }
+            DebugLog("blind: %u adapted after %.2f s continuous strobe; recovery %.2f s", id, continuousMs / 1000.0f,
+                     (exposed.adaptUntilMs - std::max(now, exposed.lastStunEndMs)) / 1000.0f);
             return true;
         }
         exposed.lastLitMs = now;
@@ -435,6 +483,7 @@ void Blind_FlushFrame()
             exposed.pinThisExposure = !isEnemy || (!glance && BlindRollChance(kDirectPinPct));
         }
         BlindGame::CmdStun(serverHuman, boostedMs);
+        exposed.lastStunEndMs = now + boostedMs;
         bool retreating = false;
         if (isEnemy) {
             Blind_SurrenderAfterDazzle(enemy, serverHuman, id, newExposure);

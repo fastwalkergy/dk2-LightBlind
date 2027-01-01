@@ -17,12 +17,14 @@ constexpr float kAimConeDeg = 10.0f; // either side of the aim
 constexpr float kPi = 3.14159265f;
 constexpr uint32_t kStrobeOffsetMs = 137; // per trooper id
 constexpr float kEyeHeightM = 1.8f; // as the game's sight checks
-constexpr int kAimCheckMs = 100; // rescan the aimed enemy at most this often (while aimSettleS > 0)
+constexpr int kAimCheckMs = 100; // rescan the aimed enemy at most this often
+constexpr int kFocusCheckMs = 200; // auto-focus beam rescan interval
 constexpr int kThreatWindowMs = 250;
 constexpr int kMaxRecentEnemyShots = 8;
 constexpr int kDefendLosCheckMs = 50;
 constexpr int kMaxDefendChecks = 32;
 constexpr float kDefendAimConeDeg = 90.0f; // full angle around the enemy's aim
+constexpr float kSmartAutoCloseM = 6.0f;
 
 struct EnemyShot {
     uint32_t shooterId;
@@ -151,9 +153,17 @@ void StoreDefendCheck(void* human, int now)
 }
 
 struct Aim {
-    uint32_t enemy; // 0: cached "no enemy aimed at"
-    int since;
-    int checkedMs;
+    uint32_t enemy = 0; // 0: cached "no enemy aimed at"
+    int since = 0;
+    int checkedMs = -1000000;
+    uint32_t candidateCount = 0;
+    float nearestDistanceM = 0.0f;
+};
+
+struct AimSnapshot {
+    uint32_t enemy = 0;
+    uint32_t candidateCount = 0;
+    float nearestDistanceM = 0.0f;
 };
 
 // Random strobe prototype: one period per cycle, selected deterministically from the trooper id and cycle number.
@@ -207,12 +217,12 @@ bool IsType(void* human, const dk2ml::Enum& type)
 
 // The nearest live enemy near the trooper's level aim, seen by the team (m_bHiddenInFOW) and by the trooper
 // (HasLineOfSight). m_isSpotted only means "known hostile". 0 if none.
-uint32_t AimedEnemy(void* human)
+AimSnapshot AimedEnemy(void* human)
 {
     const game::Vector3& aim = game::Human_Client_m_aimDirection(human);
     float aimLength = std::sqrt(aim.x * aim.x + aim.z * aim.z);
     if (aimLength < 1e-4f) {
-        return 0;
+        return {};
     }
 
     const game::Vector3& from = game::Entity_Common_m_origin(human);
@@ -230,7 +240,8 @@ uint32_t AimedEnemy(void* human)
     };
     constexpr int kMaxCandidates = 64;
     Candidate candidates[kMaxCandidates];
-    int candidateCount = 0;
+    int stored = 0;
+    uint32_t candidateCount = 0;
     bool overflow = false;
     game::EachHuman([&](void* enemy) {
         if (!IsType(enemy, game::HUMAN_BADGUY) || game::Entity_Common_m_health(enemy) <= 0 ||
@@ -249,13 +260,14 @@ uint32_t AimedEnemy(void* human)
         if (dot <= 0.0f || dot * dot < minCos2 * dist2) {
             return true;
         }
+        ++candidateCount;
         Candidate candidate{enemy, game::Entity_Common_m_id(enemy), dist2};
-        if (candidateCount < kMaxCandidates) {
-            candidates[candidateCount++] = candidate;
+        if (stored < kMaxCandidates) {
+            candidates[stored++] = candidate;
         } else {
             overflow = true;
             int farthest = 0;
-            for (int i = 1; i < candidateCount; ++i) {
+            for (int i = 1; i < stored; ++i) {
                 if (candidates[i].dist2 > candidates[farthest].dist2) {
                     farthest = i;
                 }
@@ -267,19 +279,20 @@ uint32_t AimedEnemy(void* human)
         return true;
     });
 
-    std::sort(candidates, candidates + candidateCount,
+    std::sort(candidates, candidates + stored,
               [](const Candidate& a, const Candidate& b) { return a.dist2 < b.dist2; });
-    for (int i = 0; i < candidateCount; ++i) {
+    for (int i = 0; i < stored; ++i) {
         if (game::GameCommon_HasLineOfSight(&eye, &level, 2.0f * kAimConeDeg, candidates[i].enemy, visionBlock, false)) {
-            return candidates[i].id;
+            return {candidates[i].id, candidateCount, std::sqrt(candidates[i].dist2)};
         }
     }
     if (!overflow) {
-        return 0;
+        return {0, candidateCount, 0.0f};
     }
 
     uint32_t nearest = 0;
     float nearestDist2 = maxDist2;
+    bool found = false;
     game::EachHuman([&](void* enemy) {
         if (!IsType(enemy, game::HUMAN_BADGUY) || game::Entity_Common_m_health(enemy) <= 0 ||
             game::Human_Client_m_isSurrendered(enemy) || game::Entity_Client_m_bHiddenInFOW(enemy)) {
@@ -299,10 +312,11 @@ uint32_t AimedEnemy(void* human)
         if (game::GameCommon_HasLineOfSight(&eye, &level, 2.0f * kAimConeDeg, enemy, visionBlock, false)) {
             nearest = game::Entity_Common_m_id(enemy);
             nearestDist2 = dist2;
+            found = true;
         }
         return true;
     });
-    return nearest;
+    return {nearest, candidateCount, found ? std::sqrt(nearestDist2) : 0.0f};
 }
 
 bool AimSettled(void* human, int now, float settleS)
@@ -317,18 +331,51 @@ bool AimSettled(void* human, int now, float settleS)
         return now - found->second.since >= settleMs;
     }
 
-    uint32_t enemy = AimedEnemy(human);
+    AimSnapshot snapshot = AimedEnemy(human);
     const int staggerMs = static_cast<int>(game::Entity_Common_m_id(human) % 50u);
-    if (enemy == 0) {
-        g_aims[human] = {0, now, now - staggerMs};
+    if (snapshot.enemy == 0) {
+        g_aims[human] = {0, now, now - staggerMs, snapshot.candidateCount, 0.0f};
         return false;
     }
-    if (found == g_aims.end() || found->second.enemy != enemy || now < found->second.since) {
-        g_aims[human] = {enemy, now, now - staggerMs};
+    if (found == g_aims.end() || found->second.enemy != snapshot.enemy || now < found->second.since) {
+        g_aims[human] = {snapshot.enemy, now, now - staggerMs, snapshot.candidateCount, snapshot.nearestDistanceM};
         return settleMs <= 0;
     }
     found->second.checkedMs = now;
+    found->second.candidateCount = snapshot.candidateCount;
+    found->second.nearestDistanceM = snapshot.nearestDistanceM;
     return now - found->second.since >= settleMs;
+}
+
+void RefreshAimSnapshot(void* human, int now, int intervalMs)
+{
+    auto found = g_aims.find(human);
+    if (found != g_aims.end() && now >= found->second.checkedMs && now - found->second.checkedMs < intervalMs) {
+        return;
+    }
+    AimSnapshot snapshot = AimedEnemy(human);
+    const int staggerMs = static_cast<int>(game::Entity_Common_m_id(human) % 50u);
+    if (found == g_aims.end()) {
+        g_aims[human] = {snapshot.enemy, now, now - staggerMs, snapshot.candidateCount, snapshot.nearestDistanceM};
+        return;
+    }
+    if (snapshot.enemy == 0) {
+        found->second.enemy = 0;
+        found->second.since = now;
+        found->second.checkedMs = now - staggerMs;
+        found->second.candidateCount = snapshot.candidateCount;
+        found->second.nearestDistanceM = 0.0f;
+        return;
+    }
+    if (found->second.enemy != snapshot.enemy || now < found->second.since) {
+        found->second.enemy = snapshot.enemy;
+        found->second.since = now;
+        found->second.checkedMs = now - staggerMs;
+    } else {
+        found->second.checkedMs = now;
+    }
+    found->second.candidateCount = snapshot.candidateCount;
+    found->second.nearestDistanceM = snapshot.nearestDistanceM;
 }
 
 // One event per round. Door breaching shots don't count.
@@ -366,6 +413,9 @@ bool Engagement_Active(void* human, const Behaviors& behaviors)
     if (behaviors.engageOnAim && AimSettled(human, now, behaviors.aimSettleS)) {
         g_lastEngaged[human] = now;
         return true;
+    }
+    if (behaviors.mode == kBehaviorSmartAuto && !behaviors.engageOnAim) {
+        RefreshAimSnapshot(human, now, kAimCheckMs);
     }
 
     if (behaviors.defendOnNearbyFire && g_enemyShotCount > 0) {
@@ -427,6 +477,20 @@ bool Engagement_Active(void* human, const Behaviors& behaviors)
     return age < static_cast<int>(behaviors.holdS * 1000.0f);
 }
 
+bool Engagement_FocusActive(void* human, bool lightOn, int nowMs)
+{
+    if (!lightOn || !g_settings.lightAutoFocus) {
+        return false;
+    }
+    RefreshAimSnapshot(human, nowMs, kFocusCheckMs);
+    auto found = g_aims.find(human);
+    if (found == g_aims.end() || found->second.enemy == 0) {
+        return false;
+    }
+    const float threshold = std::clamp(g_settings.lightFocusDistanceM, kFocusDistanceRange.min, kFocusDistanceRange.max);
+    return found->second.nearestDistanceM >= threshold;
+}
+
 bool Engagement_StrobeOn(void* human, float strobeHz)
 {
     int now = 0;
@@ -476,10 +540,10 @@ bool Engagement_RandomStrobeOn(void* human, float minHz, float maxHz)
     return phase < state.periodMs / 2;
 }
 
-// Auto picks Strobe or Random strobe per engagement; the choice is re-rolled when the engagement ends.
+// Auto picks Strobe or Random strobe per engagement; Smart auto adds a steady choice for one distant target.
 int Engagement_EffectiveMode(void* human, int mode, bool engaging)
 {
-    if (mode != kBehaviorAuto) {
+    if (mode != kBehaviorAuto && mode != kBehaviorSmartAuto) {
         if (!g_autoModes.empty()) {
             g_autoModes.erase(human);
         }
@@ -489,11 +553,19 @@ int Engagement_EffectiveMode(void* human, int mode, bool engaging)
         if (!g_autoModes.empty()) {
             g_autoModes.erase(human);
         }
-        return kBehaviorStrobe;
+        return mode == kBehaviorSmartAuto ? kBehaviorSteady : kBehaviorStrobe;
     }
     auto found = g_autoModes.find(human);
     if (found != g_autoModes.end()) {
         return found->second;
+    }
+    if (mode == kBehaviorSmartAuto) {
+        auto aim = g_aims.find(human);
+        if (aim != g_aims.end() && aim->second.enemy != 0 && aim->second.candidateCount <= 1 &&
+            aim->second.nearestDistanceM > kSmartAutoCloseM) {
+            g_autoModes[human] = kBehaviorSteady;
+            return kBehaviorSteady;
+        }
     }
     const int chosen = (g_autoRng() & 1u) ? kBehaviorRandomStrobe : kBehaviorStrobe;
     g_autoModes[human] = chosen;

@@ -27,7 +27,8 @@ const ColorPreset kColorPresets[kColorPresetCount] = {
 
 Settings g_settings;
 
-const char* const kBehaviorModeNames[kBehaviorModeCount] = {"Auto", "Steady on", "Strobe", "Random strobe"};
+const char* const kBehaviorModeNames[kBehaviorModeCount] = {"Auto", "Steady on", "Strobe", "Random strobe",
+                                                            "Smart auto"};
 
 namespace {
 
@@ -219,6 +220,7 @@ void ResetMissionState()
     }
     Units_Clear();
     Lights_MissionStart();
+    StrobeHeat_MissionStart();
     LightDelay_MissionStart();
     Blind_MissionStart();
     Engagement_MissionStart();
@@ -264,6 +266,11 @@ void LoadSettings()
         if (s.lightDelayFastS > s.lightDelaySlowS) {
             std::swap(s.lightDelaySlowS, s.lightDelayFastS);
         }
+        s.lightAutoFocus = ReadInt(L"lightAutoFocus", s.lightAutoFocus) != 0;
+        s.lightFocusDistanceM = ReadFloat(L"lightFocusDistanceM", s.lightFocusDistanceM, kFocusDistanceRange);
+        s.strobeHeatEnabled = ReadInt(L"strobeHeatEnabled", s.strobeHeatEnabled) != 0;
+        s.strobeHeatMaxS = ReadFloat(L"strobeHeatMaxS", s.strobeHeatMaxS, kStrobeHeatRange);
+        s.strobeCoolS = ReadFloat(L"strobeCoolS", s.strobeCoolS, kStrobeCoolRange);
         s.lightHeightCm = ReadFloat(L"lightHeightCm", s.lightHeightCm, kHeightRange);
         s.lightBackCm = ReadFloat(L"lightBackCm", s.lightBackCm, kBackRange);
         s.lightSideCm = ReadFloat(L"lightSideCm", s.lightSideCm, kSideRange);
@@ -293,6 +300,8 @@ void LoadSettings()
         s.blindBodyHeightM = ReadFloat(L"blindBodyHeightM", s.blindBodyHeightM, kBodyHeightRange);
         s.blindMinIntervalS = ReadFloat(L"blindMinIntervalS", s.blindMinIntervalS, kMinIntervalRange);
         s.blindGlanceWindowS = ReadFloat(L"blindGlanceWindowS", s.blindGlanceWindowS, kGlanceWindowRange);
+        s.blindAdaptAfterS = ReadFloat(L"blindAdaptAfterS", s.blindAdaptAfterS, kAdaptAfterRange);
+        s.blindAdaptWindowS = ReadFloat(L"blindAdaptWindowS", s.blindAdaptWindowS, kAdaptWindowRange);
         LoadBehaviors(L"visible", s.visibleBehaviors);
         LoadBehaviors(L"nvg", s.nvgBehaviors);
         s.behaviorsAtStart = ReadInt(L"behaviorsAtStart", s.behaviorsAtStart) != 0;
@@ -430,7 +439,8 @@ void AddBehaviorOptions(const char* header, Behaviors& b)
     AddOption(DK2ML_OPTION_BOOL, "Behavior on lights", "Troopers strobe their light, or keep it on, while engaging",
               &b.onLight);
     DK2ML_Option mode = {sizeof(DK2ML_Option), DK2ML_OPTION_CHOICE, "Behavior mode",
-                         "Auto: picks Strobe or Random strobe each time a trooper engages. Steady on: stays on while "
+                         "Auto: picks Strobe or Random strobe each time a trooper engages. Smart auto: steady for one "
+                         "far target, strobe/random for multiple or close targets. Steady on: stays on while "
                          "engaging. Strobe: fixed-rate blink. Random strobe: varies the blink rate each cycle",
                          &b.mode};
     mode.choices = kBehaviorModeNames;
@@ -518,6 +528,24 @@ void AddOptions()
     AddOption(DK2ML_OPTION_FLOAT, "Fastest light-on delay",
               "Light-on delay for the highest Assault Shooting skill (0 = instant)",
               &g_settings.lightDelayFastS, kLightDelayRange.min, kLightDelayRange.max, "%.2f s");
+    AddOption(DK2ML_OPTION_BOOL, "Auto beam focus",
+              "Automatically narrow the beam and extend its range for distant visible targets; keeps the wide beam "
+              "up close or when no target is visible",
+              &g_settings.lightAutoFocus);
+    AddOption(DK2ML_OPTION_FLOAT, "Focus distance",
+              "Minimum distance to a visible target for automatic focused beam",
+              &g_settings.lightFocusDistanceM, kFocusDistanceRange.min, kFocusDistanceRange.max, "%.0f m");
+    AddOption(DK2ML_OPTION_BOOL, "Strobe thermal limit",
+              "Continuous tactical-light strobing heats up the light; once overheated, strobing is disabled and the "
+              "light falls back to steady on until it cools. Steady light and lasers are unaffected",
+              &g_settings.strobeHeatEnabled);
+    AddOption(DK2ML_OPTION_FLOAT, "Strobe heat capacity",
+              "Seconds of continuous tactical-light strobing from cold before the light overheats",
+              &g_settings.strobeHeatMaxS, kStrobeHeatRange.min, kStrobeHeatRange.max, "%.1f s");
+    AddOption(DK2ML_OPTION_FLOAT, "Strobe cooling time",
+              "Seconds for a fully overheated light to cool back to cold while not strobing; strobing returns at 35% "
+              "heat",
+              &g_settings.strobeCoolS, kStrobeCoolRange.min, kStrobeCoolRange.max, "%.1f s");
     AddOption(DK2ML_OPTION_FLOAT, "Light above / below barrel",
               "Raises or lowers the light: up is positive, down negative. For guns without their own light position "
               "(set per gun in the Esc menu's window)",
@@ -590,6 +618,13 @@ void AddOptions()
     AddOption(DK2ML_OPTION_FLOAT, "Retreat duration",
               "How long a dazzled enemy keeps fleeing after its stun ends",
               &g_settings.blindRetreatS, kRetreatRange.min, kRetreatRange.max, "%.2f s");
+    AddOption(DK2ML_OPTION_FLOAT, "Adapt after continuous blind",
+              "Continuous strobing of the same human for this long triggers visual adaptation: no new dazzle until the "
+              "current stun ends plus the recovery window; 0 = off",
+              &g_settings.blindAdaptAfterS, kAdaptAfterRange.min, kAdaptAfterRange.max, "%.2f s");
+    AddOption(DK2ML_OPTION_FLOAT, "Adaptation recovery window",
+              "After adaptation triggers, the human cannot be dazzled again for this long after its current stun ends",
+              &g_settings.blindAdaptWindowS, kAdaptWindowRange.min, kAdaptWindowRange.max, "%.2f s");
 
     AddHeader("Light blinding - advanced");
     AddOption(DK2ML_OPTION_FLOAT, "Glance budget window",
@@ -755,6 +790,11 @@ void Settings_Save()
     out.Int(L"lightDelayBySkill", s.lightDelayBySkill);
     out.Float(L"lightDelaySlowS", s.lightDelaySlowS);
     out.Float(L"lightDelayFastS", s.lightDelayFastS);
+    out.Int(L"lightAutoFocus", s.lightAutoFocus);
+    out.Float(L"lightFocusDistanceM", s.lightFocusDistanceM);
+    out.Int(L"strobeHeatEnabled", s.strobeHeatEnabled);
+    out.Float(L"strobeHeatMaxS", s.strobeHeatMaxS);
+    out.Float(L"strobeCoolS", s.strobeCoolS);
     out.Float(L"lightHeightCm", s.lightHeightCm);
     out.Float(L"lightBackCm", s.lightBackCm);
     out.Float(L"lightSideCm", s.lightSideCm);
@@ -783,6 +823,8 @@ void Settings_Save()
     out.Float(L"blindBodyHeightM", s.blindBodyHeightM);
     out.Float(L"blindMinIntervalS", s.blindMinIntervalS);
     out.Float(L"blindGlanceWindowS", s.blindGlanceWindowS);
+    out.Float(L"blindAdaptAfterS", s.blindAdaptAfterS);
+    out.Float(L"blindAdaptWindowS", s.blindAdaptWindowS);
     SaveBehaviors(out, L"visible", s.visibleBehaviors);
     SaveBehaviors(out, L"nvg", s.nvgBehaviors);
     out.Int(L"behaviorsAtStart", s.behaviorsAtStart);

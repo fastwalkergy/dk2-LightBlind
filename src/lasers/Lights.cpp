@@ -42,6 +42,13 @@ std::unordered_map<void*, Tracked> g_lights; // by Human_Client
 bool g_createFailed[kPartCount] = {}; // until the next mission
 bool g_loggedFailure[kPartCount] = {};
 
+constexpr const char* kOverheatTemplate = "dk2ml_vlasers_overheat";
+constexpr float kOverheatIconHeightM = 2.05f;
+constexpr float kOverheatIconSizeM = 0.28f;
+std::unordered_map<void*, Piece> g_overheatIcons; // by Human_Client
+bool g_overheatCreateFailed = false;
+bool g_overheatLoggedFailure = false;
+
 // The light switch's click: a one-shot runtime SoundEmitter from the mod's entity XML. Only the latest one is kept;
 // if it is still alive on the next press it is flagged for deletion, so presses don't pile up entities.
 constexpr const char* kSwitchSoundTemplate = "dk2ml_vlasers_switch_sfx";
@@ -147,6 +154,39 @@ void* Get(Tracked& tracked, Part part, bool create)
         piece = {game::Entity_Common_m_id(entity), entity};
     }
     return entity;
+}
+
+void* CreateOverheat()
+{
+    void* client = *game::g_pGameClient;
+    void* entity = client ? game::GameClient_CreateRuntimeEntity(client, kOverheatTemplate, nullptr, true) : nullptr;
+    if (!entity) {
+        g_overheatCreateFailed = true;
+        if (!g_overheatLoggedFailure) {
+            g_overheatLoggedFailure = true;
+            game::api->Log("couldn't create \"%s\" overheat icon; thermal limit continues without the HUD marker",
+                           kOverheatTemplate);
+        }
+        return nullptr;
+    }
+    game::Light_Client_Init(entity);
+    Disable(entity);
+    SetSpriteSize(entity, kOverheatIconSizeM, kOverheatIconSizeM);
+    SetSpriteColor(entity, 0);
+    return entity;
+}
+
+void RemoveOverheat(void* human)
+{
+    auto found = g_overheatIcons.find(human);
+    if (found == g_overheatIcons.end()) {
+        return;
+    }
+    if (void* entity = Live(found->second)) {
+        SetSpriteColor(entity, 0);
+        game::Entity_Common_m_flags(entity) |= static_cast<uint32_t>(game::EF_DELETE_ME.Get());
+    }
+    g_overheatIcons.erase(found);
 }
 
 game::Vector3 Normalized(game::Vector3 v)
@@ -314,6 +354,7 @@ int DestructorPre(DK2ML_Regs* regs, void*)
     void* human = dk2ml::Arg<void*>(regs, 0);
     Lights_Remove(human);
     LightDelay_Forget(human);
+    StrobeHeat_Forget(human);
     Engagement_Forget(human);
     Blind_Forget(human);
     return DK2ML_CALL_ORIGINAL;
@@ -361,6 +402,38 @@ void Lights_Show(void* human, const LightStyle& style, const game::Vector3& from
     tracked.shown = true;
 }
 
+void Lights_UpdateOverheat(void* human, bool overheated)
+{
+    if (!human || game::Editing()) {
+        return;
+    }
+    if (!overheated) {
+        if (!g_overheatIcons.empty()) {
+            RemoveOverheat(human);
+        }
+        return;
+    }
+    if (g_overheatCreateFailed) {
+        return;
+    }
+
+    Piece& piece = g_overheatIcons[human];
+    void* entity = Live(piece);
+    if (!entity) {
+        piece = {};
+        entity = CreateOverheat();
+        if (!entity) {
+            return;
+        }
+        piece = {game::Entity_Common_m_id(entity), entity};
+    }
+    const game::Vector3& origin = game::Entity_Common_m_origin(human);
+    game::Vector3 at{origin.x, origin.y + kOverheatIconHeightM, origin.z};
+    game::Matrix3 rotation = Facing({0.0f, 0.0f, 1.0f});
+    game::Entity_Common_SetTransform(entity, &at, &rotation, game::Entity_Common_m_scale(entity));
+    SetSpriteColor(entity, 0xFFFFFFFFu);
+}
+
 void Lights_Hide(void* human)
 {
     if (g_lights.empty()) {
@@ -384,6 +457,7 @@ void Lights_Remove(void* human)
 {
     if (human) {
         g_lightStates.erase(game::Entity_Common_m_id(human));
+        RemoveOverheat(human);
     }
     if (g_lights.empty()) {
         return;
@@ -412,6 +486,14 @@ void Lights_MissionStart()
         }
     }
     g_lights.clear();
+    for (auto& entry : g_overheatIcons) {
+        if (void* entity = Live(entry.second)) {
+            game::Entity_Common_m_flags(entity) |= static_cast<uint32_t>(game::EF_DELETE_ME.Get());
+        }
+    }
+    g_overheatIcons.clear();
+    g_overheatCreateFailed = false;
+    g_overheatLoggedFailure = false;
     if (void* previous = Live(g_switchSound)) {
         game::Entity_Common_m_flags(previous) |= static_cast<uint32_t>(game::EF_DELETE_ME.Get());
     }

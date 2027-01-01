@@ -148,6 +148,13 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 - 绑定缺失、行为定义未找到或列表已满时 fail-open：只禁用/跳过该次退避并记录一次错误或 debug 日志，不修改硬编码偏移。
 - **未验证**：`Civilian Combat` 对持枪普通敌人是否能稳定进入 `FLEE`、是否出现丢枪、姿态或动画异常，仅从 `ai_all_humans.xml` 和 PDB 行为槽切换推断；需要在游戏内实测确认。
 
+## 频闪过热与过热标志
+
+- `src/lasers/StrobeHeat.cpp` 用固定 32 条数组按 `Human_Client*` 保存热量状态，不分配内存，不新增 PDB 或 Hook；数组满时 fail-open（该队员不限制频闪并写一条 DebugLog）。
+- 只有战术灯在实际逻辑频闪（`lightRequested && lightReady && engaging && behaviors.onLight && Guns_HasLight && IsStrobeMode(mode)`）时累积热量；常亮、关灯、只开激光、开灯延迟阶段和暂停（`dt = 0`）不累积。过热时 `Lasers.cpp::UpdatePre` 只把**灯光**模式降为 `kBehaviorSteady`，激光仍保留原模式；状态位 `kLightOverheated = 256` 供 HUD 标志使用。
+- 过热限制在任务开始和实体销毁时清理；切换设置关闭时清空全部热量状态；`blind` 以外日志前缀 `strobe heat:`（仅在列表满时 DebugLog）。
+- `Lights_UpdateOverheat` 在 `UpdatePost` 中按队员更新独立运行时实体 `dk2ml_vlasers_overheat`（`mod/entities/dk2ml_vlasers.xml`，贴图 `mod/textures/hud/dk2ml_vlasers_overheat.dds`，由 `tools/make_overheat_icon.ps1` 生成）：billboard、`disableDepthTest="true"`、位置为角色 origin 上方约 2.05m、大小约 0.28m；过热开始显示，恢复阈值以下设色为 0 并标记删除；模板创建失败只记录一次错误，不影响灯光和热量限制。
+
 ## 人物右键轮盘按钮兼容
 
 - 当前官方 Modloader v2.1.1（2026-12-31 发布）的 `DK2ML_API_VERSION` 为 3，日志显示 `Modloader 2.1.1, api v3`；虽然 `dk2ml/dk2ml.h` 头文件已经是 API 4，但该版本的 `AddWheelButton` 字段不存在，插件调用时会记录 `this loader has no trooper-wheel buttons (plugin API 3, they need 4)`。
@@ -158,7 +165,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 ## 日志
 
 - 详细事件日志由 `debugLog` 开关控制，默认关闭；必要的绑定缺失、创建失败等错误日志不受该开关影响。
-- 常见日志前缀：`blind:`（致盲、投降、背身惊动）、`light delay:`（开灯延迟计算）。
+- 常见日志前缀：`blind:`（致盲、适应、投降、背身惊动）、`light delay:`（开灯延迟计算）、`strobe heat:`（频闪过热状态列表满）。
 
 ## 模组数值计算与随机规则
 
@@ -195,8 +202,26 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 - 普通频闪：`period = uint32(1000 / strobeHz)`；`period < 2ms` 时视为常亮；`phase = (nowMs + entityId * 137) % period`；`phase < period / 2` 时点亮，占空比 50%。`strobeHz` 设置范围 2..15 Hz。
 - 随机频闪：先将 `minHz = max(minHz, 1)`、`maxHz = max(maxHz, minHz)`；若 `maxHz > 30` 则 `maxHz = 30` 并把 `minHz` 压到不超过 30。每个周期 `cycle` 用确定性哈希计算：`h = Hash32(id * 2654435761u ^ Hash32(cycle + 1))`，`t = (h & 0xFFFF) / 65535.0`，`hz = minHz + (maxHz - minHz) * t`，`period = max(int(1000 / hz), 2)`；`phase < period / 2` 时点亮，占空比 50%。周期结束递增 `cycle`；暂停或回放跳变超过 5000ms 时重置 `cycle = 0`；完全不使用运行期随机数，重放按实体 ID 和周期号可复现。默认随机范围 `14~18 Hz`，设置范围 `4~30 Hz`。其中 `Hash32(x)` 为 `x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;`（32 位溢出运算）。
 - Auto 模式：每次交战开始时用独立 `mt19937 g_autoRng`（`random_device` 种子）取 `g_autoRng() & 1`：结果为 1 选随机频闪，为 0 选普通频闪；选择按 `Human_Client` 缓存到本次交战结束/脱战，再交战时重新随机；非 Auto 模式或脱战会清除缓存。因此 Auto 是 50/50 权重，不是按敌人数量或状态动态决定，且不同运行不保证复现。
+- Smart auto 模式：`BehaviorMode` 在末尾追加值 4（原有 Auto/Steady/Strobe/Random 的 0~3 保存值不变）。每次交战开始按目标快照选择一次并复用 `g_autoModes` 缓存：有可见目标且候选数量 `<=1` 且最近可见目标距离 `>6m` 时选 `Steady on`；候选数量 `>=2`、最近可见目标距离 `<=6m` 或没有可见目标时，沿用 Auto 的 50/50 随机选择 `Strobe`/`Random strobe`。旧 Auto 的纯随机逻辑不变。
+- 目标快照：`AimedEnemy` 扫描返回最近可见敌人 ID、最近可见距离和瞄准锥内候选数量；候选数量只按存活/未投降/非 FOW 隐藏/距离/±10° 方向过滤，不逐个候选做 LOS，仅对最近可见目标做 LOS。`Aim`/Smart auto 扫描按 `kAimCheckMs = 100ms` 节流，自动聚光按 `kFocusCheckMs = 200ms` 节流，均按实体 ID 错开；`Aim` 结构同时保存 `candidateCount` 和 `nearestDistanceM`，Smart auto 与自动聚光共用同一份快照，不新增每帧 `EachHuman` 或候选级射线。
+- 自动聚光：`lightAutoFocus` 默认开启，`lightFocusDistanceM` 默认 8m（范围 3~20m）。灯亮且最近可见目标距离 `>=` 阈值时使用聚光样式：`focusedWidthDeg = clamp(baseWidthDeg * 0.5, 10, baseWidthDeg)`，`focusedRangeM = clamp(baseRangeM * 1.8, baseRangeM, 25)`；否则或没有可见目标时使用基础宽光。`UpdatePre` 将聚光结果存入状态位 `kLightFocused=128`，`UpdatePost` 只复制一份 `LightStyle` 栈对象并同时传给 `Lights_Show` / `Blind_AddLight`，不加快捷键。
 - 交战触发：`engageOnAim` 时搜索前方 25m、±10°、LOS 视角 20°、眼高 1.8m 内最近的可见敌人；先收集锥内候选并按距离从近到远做 LOS，找到最近可见目标即停止；同一敌人保持 `aimSettleS * 1000` 毫秒后触发；开火或瞄准触发后保持 `holdS * 1000` 毫秒；瞄准扫描最多每 100ms 一次，各队员按实体 ID 错开首次检测相位；`aimSettleS = 0` 仍保留 100ms 节流；破拆霰弹门不触发开火事件。附近敌方开火（250ms 窗口、默认 12m 半径、90° 开火方向内且有视线、LOS 每名队员最多每 50ms 一次）同样会设置 `g_lastEngaged` 并按 `holdS` 保持。
 - 交付给 `Blind_AddLight` / `Blind_FlushFrame` 的频闪状态与 `Lights` 的物理开关状态分离：频闪只是渲染相位；开关提示音在逻辑状态（关闭 / 常亮 / 频闪）切换时播放一次，频闪内部明暗帧不重复播放；常亮切到频闪也会播放一次。
+
+### 频闪过热与视觉适应数值
+
+- 热量状态：每名队员独立 `heat ∈ [0, 1]`；`dt = clamp(nowMs - lastMs, 0, 1000)` 毫秒，`dtS = dt / 1000`。
+- 频闪加热：`heat = min(1, heat + dtS / strobeHeatMaxS)`；非频闪降温：`heat = max(0, heat - dtS / strobeCoolS)`。热量按实际逻辑频闪时间累计，不按频闪次数，和频闪频率/占空比无关；暂停时 `dt = 0`。
+- 过热判定：`heat >= 1` 置为过热并强制灯光常亮；过热后必须降到 `heat <= 0.35` 才解除过热（滞回）。默认 `strobeHeatMaxS = 7s`、`strobeCoolS = 6s`，冷态连续频闪 7 秒过热；满热后停止频闪 `6 * (1 - 0.35) = 3.9` 秒降到 35% 恢复。`strobeHeatEnabled = false` 时不限制并清空热量。
+- 过热/降温计算完全确定性，不使用随机数；`wantStrobe` 在开灯延迟尚未结束、非交战或非频闪模式时为 false。
+- 视觉适应：`blindAdaptAfterS` 默认 4s（范围 0..10s，0 = 关闭），`blindAdaptWindowS` 默认 1s（范围 0.25..5s）。`Exposed` 中记录 `continuousSinceMs`（本次连续频闪起点）、`lastStunEndMs`（上次 `CmdStun` 预计结束时刻 `now + boostedMs`）、`adaptUntilMs`（适应截止）。
+  - 每次实际施加眩晕后 `lastStunEndMs = now + boostedMs`。
+  - `anyStrobe` 命中时更新 `lastStrobeMs = now`；频闪连续性使用固定阈值 `kStrobeContinuityGapMs = 500ms`（覆盖最低 2Hz 频闪的 250ms 灭半周期和帧间隔余量，不复用 `blindSteadyGapS`）：若时间倒退、`continuousSinceMs < 0`、`lastStrobeMs < 0`、`now < lastStrobeMs` 或 `now - lastStrobeMs > 500`，重置 `continuousSinceMs = now`。仅命中常亮时 `newExposure` 仍会重置 `continuousSinceMs = now`；因此连续频闪计时只统计频闪照射，常亮或超过 500ms 的频闪中断不累计适应时间。
+  - 频闪持续照射且 `now - continuousSinceMs >= blindAdaptAfterS * 1000` 时触发适应（不再要求 `!newExposure`）：`adaptUntilMs = max(now, lastStunEndMs) + blindAdaptWindowS * 1000`，并重置 `continuousSinceMs = now`；本帧不调用 `CmdStun`、投降或压制。
+  - 当 `now < adaptUntilMs` 时不再施加新眩晕/压制/投降判定，只更新 `lastLitMs`；因此无论多灯叠加把眩晕延长到多久，目标在眩晕结束后至少获得完整 `blindAdaptWindowS` 的恢复窗口。
+  - 适应窗口结束后重置 `continuousSinceMs = now`，若仍被照到可重新进入下一轮致盲/适应循环；时间倒退（`now < lastLitMs`）时清空适应计时。
+  - 适应触发时对普通敌人调用现有 `Blind_RetreatAfterDazzle(..., newExposure=true, remainingStunMs, now)`：复用 `blindRetreatPct` 随机，`remainingStunMs = max(lastStunEndMs - now, 0)`，已在退避中的目标只延长，不新增随机或行为。
+- 旧机制兼容：`blindAdaptAfterS = 0` 时跳过适应检查并清除已有 `adaptUntilMs`，行为回到原来的频闪续晕；HVT 投降、普通敌人投降概率和退避规则不变。
 
 ### 随机数、概率与语音规则
 
@@ -205,7 +230,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 普通致盲喊叫：`blindShout`，默认 25%；
   - 背身惊动喊叫：`blindBackShout`，默认 45%；
   - 普通敌人致盲投降：`blindAiSurrenderPct`，默认 2%；HVT 必定投降，不掷随机。
-  - 普通敌人致盲后退避：`blindRetreatPct`，默认 20%；只在 `newExposure` 且未投降/未逮捕/非 HVT 时掷一次；已在退避中的目标不再掷，只延长退避时间；HVT 不掷。
+  - 普通敌人致盲后退避：`blindRetreatPct`，默认 20%；在 `newExposure` 且未投降/未逮捕/非 HVT 时掷一次；视觉适应触发时也会以 `newExposure=true` 再掷一次（已退避中只延长，不重复掷）；HVT 不掷。
   - 附近敌方开火不掷随机，只按 250ms 时间窗、默认 12m 半径、90° 开火方向范围和 LOS 判定。
 - 语音片段选择：致盲惨叫池 2 段、背身喊叫池 3 段；`index = rng() % count`；若选中片段与上一段全局播放片段相同且池长度 > 1，则改为 `(index + 1) % count`，避免连续重复。语音全局冷却 `2500ms`，同一敌人冷却 `8000ms`；只有成功创建并播放才更新冷却和“上一段”记录。概率判定在进入冷却检查前执行。
 - 已停用的 PanicFire 原型（`BlindPanic.cpp` 当前未接线）若恢复，使用 `uniform_real_distribution<float>` 随机：`angle ∈ [0, 2π)`、`distance ∈ [min(panicMin, panicMax), max(panicMin, panicMax)]` 米、`height ∈ [0.3, 1.5]` 米，生成一个随机弹着点。
