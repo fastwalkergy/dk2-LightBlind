@@ -55,6 +55,11 @@ License.
 The upstream `demo/` screenshots and videos are not included in this project. No other files from the upstream base
 commit were removed. Other files are either modified by Light Blind - Tactical Dazzle or newly added by it.
 
+Restored compatibility file
+---------------------------
+- `mod/gui/vlasers_unit.xml` is restored from the upstream parent of the base commit (`57fb1f5^`) for the Modloader
+  API 3 waypoint-menu fallback. It remains the work of era and is distributed under the original MIT License.
+
 Upstream Code and Modifications
 -------------------------------
 Light Blind - Tactical Dazzle is derived from era's Lights and Lasers, using the upstream base commit documented

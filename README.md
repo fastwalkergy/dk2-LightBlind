@@ -15,6 +15,7 @@ Door Kickers 2 模组：**era's Lights and Lasers** 的 Light Blind 改版——
 - 可见激光、红外激光（随夜视切换）与战术灯
 - 按枪械自定义激光/灯光位置、颜色、亮度、粗细、光点、光锥、光晕等
 - 交战行为：瞄准或射击目标时自动开启激光/灯光，支持常亮与频闪
+- 人物右键菜单按钮（可见/红外激光、灯光、交战行为）：在 Modloader API 4 上使用原生轮盘按钮，在 API 3 上自动回退到原版 `gui/vlasers_unit.xml` 菜单项；若仍不显示可查看 `dk2ml.log` 中的按钮绑定日志
 - 所有设置可在 Modloader 菜单中调整，也可在游戏中按 `Esc` 打开专属设置窗口
 
 ### Light Blind 新增内容
@@ -63,6 +64,7 @@ You can subscribe to the [Translation Framework (dk2_i18n)](https://steamcommuni
 - Visible lasers, IR lasers (switches with night vision) and tactical lights
 - Per-gun laser/light position, color, brightness, beam thickness, dot, cone, lens glow, etc.
 - Engagement behavior: automatically turn the laser/light on (steady or strobe) while aiming at or shooting a target
+- Per-trooper laser/light/behavior buttons use Modloader API 4; on API 3 loaders the mod falls back to the legacy `gui/vlasers_unit.xml` waypoint menu. If they still don't show, check the button-binding lines in `dk2ml.log`.
 - All options configurable in the Modloader menu, plus an in-game settings window opened with `Esc`
 
 ### Light Blind additions

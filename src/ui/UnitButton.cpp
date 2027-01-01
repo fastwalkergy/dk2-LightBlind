@@ -1,7 +1,7 @@
-// The per-trooper toggles on the right-click wheel: visible laser, IR laser, light, Behaviors. The Modloader (plugin
-// API 4, AddWheelButton) makes the buttons, shares the wheel's slots with other mods' buttons (3 slots, then a "..."
-// panel) and asks GetState which look to show whenever the wheel is open, so a switch from the K key shows at once.
-// VIS and IR are separate buttons but only the kind in view shows (like K), so they take one slot.
+// The per-trooper toggles on the right-click wheel: visible laser, IR laser, light, Behaviors. Modloader API 4 makes
+// the buttons directly; API 3 loaders use the legacy waypoint-menu GUI items as a fallback.
+#include <cstddef>
+
 #include "Lasers.h"
 #include "game/Game.h"
 
@@ -95,21 +95,146 @@ void Clicked(uint32_t trooperId, void* user)
     Units_Toggle(trooperId, kind);
 }
 
+// Modloader API 3 fallback: the GUI XML items under data/gui/vlasers_unit.xml moved into #waypoint_menu.
+struct LegacyToggle {
+    const char* item;
+    const char* offButton;
+    const char* onButton;
+    const char* noneButton;
+    float x;
+    float y;
+    Kind kind;
+    void* wiredItem;
+};
+
+LegacyToggle g_legacyToggles[] = {
+    {"#dk2ml_vlasers_unit", "#dk2ml_vlasers_unit_off", "#dk2ml_vlasers_unit_on", "#dk2ml_vlasers_unit_none", 105.0f,
+     -35.0f, kVisibleLaser, nullptr},
+    {"#dk2ml_vlasers_unit_ir", "#dk2ml_vlasers_unit_ir_off", "#dk2ml_vlasers_unit_ir_on", "#dk2ml_vlasers_unit_ir_none",
+     105.0f, -35.0f, kIrLaser, nullptr},
+    {"#dk2ml_vlasers_light", "#dk2ml_vlasers_light_off", "#dk2ml_vlasers_light_on", "#dk2ml_vlasers_light_none",
+     -105.0f, -35.0f, kLight, nullptr},
+    {"#dk2ml_vlasers_behave", "#dk2ml_vlasers_behave_off", "#dk2ml_vlasers_behave_on", "#dk2ml_vlasers_behave_none",
+     -105.0f, 35.0f, kBehaviors, nullptr},
+};
+
+uint32_t g_legacyTrooperId = 0;
+bool g_legacyLoggedFailure = false;
+
+void LegacyShowIfChanged(void* item, bool show)
+{
+    if (item && dk2ml::gui::IsShown(game::api, item) != show) {
+        dk2ml::gui::Show(game::api, item, show);
+    }
+}
+
+void LegacySync(const LegacyToggle& toggle, void* item)
+{
+    bool has = Has(toggle.kind, Units_Human(g_legacyTrooperId));
+    bool on = Units_OnId(g_legacyTrooperId, toggle.kind);
+    LegacyShowIfChanged(dk2ml::gui::Find(game::api, toggle.noneButton, item), !has);
+    LegacyShowIfChanged(dk2ml::gui::Find(game::api, toggle.onButton, item), has && on);
+    LegacyShowIfChanged(dk2ml::gui::Find(game::api, toggle.offButton, item), has && !on);
+}
+
+void LegacyClicked(void*, float, float, void* user)
+{
+    const LegacyToggle& toggle = *static_cast<const LegacyToggle*>(user);
+    if (g_legacyTrooperId == 0) {
+        return;
+    }
+    Units_Toggle(g_legacyTrooperId, toggle.kind);
+    LegacySync(toggle, dk2ml::gui::Find(game::api, toggle.item));
+}
+
+bool LegacyWire(LegacyToggle& toggle, void* item)
+{
+    const DK2ML_API* api = game::api;
+    void* off = dk2ml::gui::Find(api, toggle.offButton, item);
+    void* on = dk2ml::gui::Find(api, toggle.onButton, item);
+    return off && on && dk2ml::gui::OnAction(api, off, game::EVENT_CLICK.Get(), LegacyClicked, &toggle) &&
+           dk2ml::gui::OnAction(api, on, game::EVENT_CLICK.Get(), LegacyClicked, &toggle);
+}
+
+void* LegacyAttach(LegacyToggle& toggle, void* item)
+{
+    const DK2ML_API* api = game::api;
+    void* menu = dk2ml::gui::Find(api, "#waypoint_menu");
+    if (!menu) {
+        return nullptr;
+    }
+    if (dk2ml::gui::Parent(api, item) == menu && item == toggle.wiredItem) {
+        return item;
+    }
+    if (!dk2ml::gui::AddChild(api, menu, item) || !LegacyWire(toggle, item)) {
+        if (!g_legacyLoggedFailure) {
+            api->Log("failed to add the per-trooper button %s to #waypoint_menu", toggle.item);
+            g_legacyLoggedFailure = true;
+        }
+        return nullptr;
+    }
+    toggle.wiredItem = item;
+    dk2ml::gui::SetOrigin(api, item, toggle.x, toggle.y);
+    return item;
+}
+
+int LegacyOpenPre(DK2ML_Regs* regs, void*)
+{
+    const void* waypoint = dk2ml::Arg<const void*>(regs, 1);
+    g_legacyTrooperId =
+        waypoint
+            ? dk2ml::At<uint32_t>(waypoint, game::ActionWP_Client_m_action.Offset() + game::sActionWP_ownerId.Offset())
+            : 0;
+    return DK2ML_CALL_ORIGINAL;
+}
+
+void LegacyOpenPost(DK2ML_Regs*, void*)
+{
+    for (LegacyToggle& toggle : g_legacyToggles) {
+        void* item = dk2ml::gui::Find(game::api, toggle.item);
+        if (!item) {
+            continue;
+        }
+        bool wanted = g_settings.perUnitLasers && g_legacyTrooperId != 0 && !game::Editing() && InView(toggle.kind);
+        if (!wanted) {
+            LegacyShowIfChanged(item, false);
+            continue;
+        }
+        if (LegacyAttach(toggle, item)) {
+            LegacyShowIfChanged(item, true);
+            LegacySync(toggle, item);
+        }
+    }
+}
+
+bool RegisterLegacy(const DK2ML_API* api)
+{
+    if (!game::GameGUI_OpenWaypointMenu.Resolved() || !game::ActionWP_Client_m_action.Resolved() ||
+        !game::sActionWP_ownerId.Resolved() || !game::EVENT_CLICK.Resolved()) {
+        api->Log("legacy per-trooper wheel GUI bindings missing");
+        return false;
+    }
+    return dk2ml::Hook(api, game::GameGUI_OpenWaypointMenu, LegacyOpenPre, LegacyOpenPost);
+}
+
 } // namespace
 
 bool UnitButton_Init(const DK2ML_API* api)
 {
-    bool all = true;
-    for (const Toggle& toggle : g_toggles) {
-        DK2ML_WheelButton button = {sizeof(button)};
-        button.key = toggle.key;
-        button.name = toggle.name;
-        button.states = toggle.looks;
-        button.stateCount = sizeof(toggle.looks) / sizeof(toggle.looks[0]);
-        button.getState = GetState;
-        button.onClick = Clicked;
-        button.user = const_cast<Toggle*>(&toggle);
-        all &= dk2ml::AddWheelButton(api, button); // false (logged) on a Modloader older than API 4
+    if (api->structSize > offsetof(DK2ML_API, AddWheelButton)) {
+        bool all = true;
+        for (const Toggle& toggle : g_toggles) {
+            DK2ML_WheelButton button = {sizeof(button)};
+            button.key = toggle.key;
+            button.name = toggle.name;
+            button.states = toggle.looks;
+            button.stateCount = sizeof(toggle.looks) / sizeof(toggle.looks[0]);
+            button.getState = GetState;
+            button.onClick = Clicked;
+            button.user = const_cast<Toggle*>(&toggle);
+            all &= dk2ml::AddWheelButton(api, button);
+        }
+        return all;
     }
-    return all;
+    return RegisterLegacy(api);
 }

@@ -148,6 +148,13 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 - 绑定缺失、行为定义未找到或列表已满时 fail-open：只禁用/跳过该次退避并记录一次错误或 debug 日志，不修改硬编码偏移。
 - **未验证**：`Civilian Combat` 对持枪普通敌人是否能稳定进入 `FLEE`、是否出现丢枪、姿态或动画异常，仅从 `ai_all_humans.xml` 和 PDB 行为槽切换推断；需要在游戏内实测确认。
 
+## 人物右键轮盘按钮兼容
+
+- 当前官方 Modloader v2.1.1（2026-12-31 发布）的 `DK2ML_API_VERSION` 为 3，日志显示 `Modloader 2.1.1, api v3`；虽然 `dk2ml/dk2ml.h` 头文件已经是 API 4，但该版本的 `AddWheelButton` 字段不存在，插件调用时会记录 `this loader has no trooper-wheel buttons (plugin API 3, they need 4)`。
+- `src/ui/UnitButton.cpp` 现在检测 `DK2ML_API` 的 `structSize`：有 `AddWheelButton`（API 4）时使用原生轮盘按钮；否则回退到原版 `mod/gui/vlasers_unit.xml`，Hook `GameGUI::OpenWaypointMenu`（PDB 名称 `?OpenWaypointMenu@GameGUI@@QEAAXPEBVActionWP_Client@@W4eOpenWaypointsType@1@@Z`），把 `#dk2ml_vlasers_*` GUI 项移入 `#waypoint_menu` 并绑定点击事件。
+- 回退路径使用可选绑定：`GameGUI_OpenWaypointMenu`、`ActionWP_Client::m_action`、`sActionWP::ownerId`、`GUI::Item::eItemEventType::EVENT_CLICK`；缺失时会记录 `legacy per-trooper wheel GUI bindings missing` 并退回快捷键控制。
+- `mod/gui/vlasers_unit.xml` 已从上游 `57fb1f5^` 恢复用于 API 3 兼容，贴图仍使用 `mod/textures/hud/dk2ml_vlasers_*.dds`，不需要额外 GUI 图标。
+
 ## 日志
 
 - 详细事件日志由 `debugLog` 开关控制，默认关闭；必要的绑定缺失、创建失败等错误日志不受该开关影响。
