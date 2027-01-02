@@ -214,13 +214,9 @@ bool DrawSwitches(const char* id, Kind kind, bool* atStart)
     bool changed = false;
     char label[96];
     sprintf_s(label, "Active right now##%s", id);
-    if (g_settings.perUnitLasers) {
-        bool on = Units_AnyOn(kind);
-        if (imgui::Checkbox(label, &on)) {
-            Units_SetAll(kind, on);
-        }
-    } else {
-        imgui::Checkbox(label, &Settings_On(kind));
+    bool on = g_settings.perUnitLasers ? Units_AnyOn(kind) : Settings_On(kind);
+    if (imgui::Checkbox(label, &on)) {
+        Units_SetAll(kind, on);
     }
     imgui::SameLine(0.0f, 24.0f);
     sprintf_s(label, "On at mission start##%s", id);

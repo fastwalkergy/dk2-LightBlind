@@ -170,7 +170,7 @@ struct Settings {
     float blindShout = 25.0f; // % chance a newly dazzled human plays a shout
     float blindBackShout = 45.0f; // % chance an enemy newly alerted by its lit back plays a shout
     bool blindDropWeapon = true; // flashing trooper automatically shouts "Drop your weapon!" on a new exposure
-    float blindAiSurrenderPct = 8.0f; // % chance a regular enemy blinded on a new exposure surrenders (HVT always does)
+    float blindAiSurrenderPct = 4.0f; // % chance a regular enemy blinded on a new exposure surrenders (HVT always does)
     float blindRetreatPct = 20.0f;    // % chance a regular enemy blinded on a new exposure briefly flees
     float blindRetreatS = 2.0f;       // s fleeing after the stun ends
     float blindStackPct = 50.0f;     // % extra blind time per extra light on the same target; 0 = off, total capped at 3x
@@ -245,10 +245,10 @@ void Lights_UpdateOverheat(void* human, bool overheated);
 void Lights_Hide(void* human);
 void Lights_Remove(void* human); // trooper dead or deleted
 void Lights_MissionStart();
-void Lights_PlaySwitchSound(); // the weapon light's toggle click (a one-shot runtime SoundEmitter)
 void Lights_AudioReplayTick(); // per frame while replaying: plays recorded switch clicks
 bool Lights_AddReplayData(const DK2ML_API* api); // switch click events kept in replay files
-void Lights_NotifyActive(void* human, bool active, bool strobing); // clicks once on off/steady/strobe state changes
+void Lights_NotifyActive(void* human, bool active, bool strobing, int mode); // one event/click per state change
+bool Lights_ReplayState(uint32_t id, uint8_t* state, uint8_t* mode); // recorded replay light state, if available
 bool LightDelay_Gate(void* human, bool requested, int nowMs);
 void LightDelay_Forget(void* human);
 void LightDelay_MissionStart();
@@ -295,6 +295,7 @@ void Units_SetAll(Kind kind, bool on); // also troopers that appear later
 bool Units_AnyOn(Kind kind);           // any of the local player's troopers
 void Units_SetPerUnit(bool perUnit); // sets Settings::perUnitLasers, carrying the on/off state over
 void Units_Clear();                  // on MAP_LOADED
+void Units_ReplayTick();             // per frame while replaying: keeps the just-saved fallback alive
 // The recording kept in replay files (init). False: the loader is older than API 3, replays use the start settings.
 bool Units_AddReplayData(const DK2ML_API* api);
 

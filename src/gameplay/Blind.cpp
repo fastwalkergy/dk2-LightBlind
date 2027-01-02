@@ -650,9 +650,27 @@ void Blind_FlushFrame()
         bool shouted = false;
         if (newExposure) {
             const bool alreadyStunned = now < exposed.lastStunEndMs;
-            if (isEnemy && !alreadyStunned &&
-                Blind_DropWeaponCommand(exposed, source.trooperId, hits[best].distance, now)) {
-                dropWeapon = true;
+            if (isEnemy && !alreadyStunned && g_settings.blindDropWeapon) {
+                // Every hit passed the clear-sight check above, so only the flashing trooper whose light actually
+                // reaches this enemy can give the command, starting with the closest one.
+                bool tried[kMaxBlindLights] = {};
+                for (;;) {
+                    int candidate = -1;
+                    for (int i = 0; i < hitCount; ++i) {
+                        if (!tried[i] && (candidate < 0 || hits[i].distance < hits[candidate].distance)) {
+                            candidate = i;
+                        }
+                    }
+                    if (candidate < 0) {
+                        break;
+                    }
+                    tried[candidate] = true;
+                    const BlindLightSource& light = lights[hits[candidate].lightIndex];
+                    if (Blind_DropWeaponCommand(exposed, light.trooperId, hits[candidate].distance, now)) {
+                        dropWeapon = true;
+                        break;
+                    }
+                }
             }
             if (!dropWeapon) {
                 shouted = BlindRollChance(g_settings.blindShout) &&

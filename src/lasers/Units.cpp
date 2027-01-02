@@ -1,5 +1,6 @@
 // Per-trooper switches: per kind, a start state and the trooper ids flipped from it. Changes in play are recorded with
 // their game time and kept in the replay file through the loader's replay data (AddReplayData, API 3).
+#include <chrono>
 #include <cstddef>
 #include <unordered_map>
 #include <unordered_set>
@@ -34,9 +35,14 @@ struct Recording {
 Recording g_recording; // this mission, in play
 Recording g_replay; // the replay being watched, from its file
 bool g_haveReplay = false;
+Recording g_savedRecording; // last saved data; fallback when the loader hands back nothing right after saving
+bool g_savedRecordingValid = false;
+bool g_replayFallbackUsed = false;
+std::chrono::steady_clock::time_point g_savedRecordingAt{};
+constexpr auto kReplayFallbackWindow = std::chrono::seconds(5);
 
 // The player's own changes while watching a replay, on top of the recording. -1: none.
-int g_replayAll[kKindCount] = {};
+int g_replayAll[kKindCount] = {-1, -1, -1, -1};
 std::unordered_set<uint32_t> g_replayFlipped[kKindCount];
 
 bool Replaying(void* gameClient)
@@ -150,6 +156,10 @@ void SaveReplay(DK2ML_ReplayWriter* out, void*)
     if (w.Ok()) {
         DebugLog("replay: saving %zu per-trooper switch changes", g_recording.changes.size());
     }
+    g_savedRecording = g_recording;
+    g_savedRecordingAt = std::chrono::steady_clock::now();
+    g_savedRecordingValid = true;
+    g_replayFallbackUsed = false;
 }
 
 // Kinds this version doesn't know (a newer one's) are skipped; ones the data lacks keep the start settings.
@@ -196,15 +206,35 @@ void LoadReplay(const void* data, size_t size, void*)
 {
     g_haveReplay = false;
     g_replayCursor = ReplayCursor{};
+    for (int i = 0; i < kKindCount; ++i) {
+        g_replayAll[i] = -1;
+        g_replayFlipped[i].clear();
+    }
+    if (!data || size == 0) {
+        const auto now = std::chrono::steady_clock::now();
+        if (g_savedRecordingValid && now - g_savedRecordingAt <= kReplayFallbackWindow) {
+            g_replay = g_savedRecording;
+            g_haveReplay = true;
+            g_replayFallbackUsed = true;
+            g_savedRecordingAt = now;
+            DebugLog("replay: loader had no data; using the just-saved %zu per-trooper switch changes",
+                     g_replay.changes.size());
+            return;
+        }
+        DebugLog("replay: no per-trooper switches in this replay, troopers start from the start settings");
+        return;
+    }
     dk2ml::ByteReader in{data, size};
     Recording recording;
-    if (!data || !ReadRecording(in, &recording)) {
+    if (!ReadRecording(in, &recording)) {
         DebugLog("replay: no per-trooper switches in this replay, troopers start from the start settings");
         return;
     }
 
     g_replay = std::move(recording);
     g_haveReplay = true;
+    g_savedRecordingValid = false;
+    g_replayFallbackUsed = false;
     DebugLog("replay: %zu per-trooper switch changes", g_replay.changes.size());
 }
 
@@ -258,6 +288,9 @@ Kind Units_KindInView(bool light)
 
 bool Units_On(void* human, Kind kind)
 {
+    if (game::GameCommon_IsReplaying()) {
+        return Units_OnId(game::Entity_Common_m_id(human), kind);
+    }
     return !g_settings.perUnitLasers || Units_OnId(game::Entity_Common_m_id(human), kind);
 }
 
@@ -326,10 +359,16 @@ void Units_SetAll(Kind kind, bool on)
     if (ReplayClient()) {
         g_replayAll[kind] = on ? 1 : 0;
         g_replayFlipped[kind].clear();
+        if (!g_settings.perUnitLasers) {
+            Settings_On(kind) = on;
+        }
         return;
     }
     g_startOn[kind] = on;
     g_flipped[kind].clear();
+    if (!g_settings.perUnitLasers) {
+        Settings_On(kind) = on;
+    }
     Record(kEveryTrooper, kind, on);
 }
 
@@ -376,6 +415,13 @@ void Units_Clear()
         g_recording.startOn[i] = g_startOn[i];
         g_replayAll[i] = -1;
         g_replayFlipped[i].clear();
+    }
+}
+
+void Units_ReplayTick()
+{
+    if (g_replayFallbackUsed && g_savedRecordingValid && game::GameCommon_IsReplaying()) {
+        g_savedRecordingAt = std::chrono::steady_clock::now();
     }
 }
 

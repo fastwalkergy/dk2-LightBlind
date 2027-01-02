@@ -1,8 +1,10 @@
-// Light blind voice lines: one-shot SoundEmitters from mod/entities/dk2ml_vlasers.xml (blind cries, back-alert
-// shouts and drop-weapon commands). Only the latest emitter of each clip is kept; if it is still alive on the next play it is flagged for
-// deletion, so emitters don't pile up. The emitter is stopped when its speaker dies. Voice events are recorded with
-// their game time and kept in the replay file through the loader's replay data (AddReplayData, API 3).
+// Light blind voice lines: positional playback from the mod's sound library, with one-shot SoundEmitters from
+// mod/entities/dk2ml_vlasers.xml as fallback (blind cries, back-alert shouts and drop-weapon commands). Only the latest
+// fallback emitter of each clip is kept; if it is still alive on the next play it is flagged for deletion, so emitters
+// don't pile up. Voice events are recorded with their game time and kept in the replay file through the loader's replay
+// data (AddReplayData, API 3).
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <iterator>
 #include <utility>
@@ -10,6 +12,7 @@
 
 #include "BlindInternal.h"
 #include "Lasers.h"
+#include "PositionalSound.h"
 #include "game/Game.h"
 
 namespace {
@@ -24,27 +27,68 @@ enum SoundTemplate {
     kSoundDropWeapon2,
     kSoundDropWeapon4,
     kSoundDropWeapon5,
+    kSoundDropWeapon3, // appended so older replays keep their template indices
     kSoundCount
 };
 constexpr const char* kSoundTemplates[kSoundCount] = {
     "dk2ml_vlasers_blind_cry_1", "dk2ml_vlasers_blind_cry_2", "dk2ml_vlasers_shout_1", "dk2ml_vlasers_shout_2",
     "dk2ml_vlasers_shout_3",     "dk2ml_vlasers_drop_weapon_1", "dk2ml_vlasers_drop_weapon_2",
-    "dk2ml_vlasers_drop_weapon_4", "dk2ml_vlasers_drop_weapon_5",
+    "dk2ml_vlasers_drop_weapon_4", "dk2ml_vlasers_drop_weapon_5", "dk2ml_vlasers_drop_weapon_3",
 };
 constexpr SoundTemplate kBlindCries[] = {kSoundBlindCry1, kSoundBlindCry2};
 constexpr SoundTemplate kBackShouts[] = {kSoundBackShout1, kSoundBackShout2, kSoundBackShout3};
-constexpr SoundTemplate kDropWeaponShouts[] = {kSoundDropWeapon1, kSoundDropWeapon2, kSoundDropWeapon4,
-                                               kSoundDropWeapon5};
+constexpr SoundTemplate kDropWeaponShouts[] = {kSoundDropWeapon1, kSoundDropWeapon2, kSoundDropWeapon3,
+                                               kSoundDropWeapon4, kSoundDropWeapon5};
 
 constexpr int kVoiceGlobalCooldownMs = 2500; // at most one blind cry / back-alert shout across all enemies
 constexpr int kVoiceHumanCooldownMs = 8000;  // and at most one per enemy
-constexpr float kDropWeaponRangeM = 10.0f;   // only enemies within shouting range get the command
-constexpr int kDropWeaponWaveMs = 1500;      // new hits this soon after a command are covered by the same shout
-constexpr int kDropWeaponCooldownMs = 5000;  // at most one drop-weapon command across the team in this long
+constexpr float kDropWeaponRangeM = 10.0f;   // only enemies within shouting range of the flashing trooper get the command
+constexpr int kDropWeaponCoverMs = 1200;     // new hits by the same trooper during one shout are covered by it
+constexpr int kDropWeaponCooldownMs = 2000;  // per-trooper cooldown (about one spoken command plus a short breath)
+constexpr int kMaxDropCommandTroopers = 32;
 int g_lastVoiceMs = -1000000;
-SoundTemplate g_lastVoiceTemplate = kSoundCount; // never matches a template
-int g_dropCommandUntilMs = -1000000;
-int g_lastDropCommandMs = -1000000;
+SoundTemplate g_lastCry = kSoundCount; // never matches a template
+SoundTemplate g_lastBackShout = kSoundCount;
+SoundTemplate g_lastDropWeapon = kSoundCount;
+int g_dropWeaponBag[static_cast<int>(std::size(kDropWeaponShouts))] = {};
+int g_dropWeaponBagPos = static_cast<int>(std::size(kDropWeaponShouts));
+
+struct DropCommandState {
+    uint32_t trooperId = 0;
+    int lastMs = -1000000;
+    int coverUntilMs = -1000000;
+};
+DropCommandState g_dropCommands[kMaxDropCommandTroopers];
+int g_dropCommandNextSlot = 0;
+int g_dropCommandClockMs = -1000000;
+
+void ResetDropCommands()
+{
+    for (DropCommandState& state : g_dropCommands) {
+        state = {};
+    }
+    g_dropCommandNextSlot = 0;
+    g_dropCommandClockMs = -1000000;
+}
+
+DropCommandState& DropCommandStateFor(uint32_t trooperId)
+{
+    for (DropCommandState& state : g_dropCommands) {
+        if (state.trooperId == trooperId) {
+            return state;
+        }
+    }
+    for (DropCommandState& state : g_dropCommands) {
+        if (state.trooperId == 0) {
+            state = {trooperId, -1000000, -1000000};
+            return state;
+        }
+    }
+    DropCommandState& state = g_dropCommands[g_dropCommandNextSlot];
+    g_dropCommandNextSlot = (g_dropCommandNextSlot + 1) % kMaxDropCommandTroopers;
+    state = {trooperId, -1000000, -1000000};
+    return state;
+}
 
 // Sound clips: one-shot runtime SoundEmitters from the mod's entity XML, one slot per clip.
 struct SoundEmitterSlot {
@@ -67,6 +111,11 @@ struct VoiceReplayRecording {
 VoiceReplayRecording g_voiceRecording; // this mission, in play
 VoiceReplayRecording g_voiceReplayData; // the replay being watched, from its file
 bool g_voiceHaveReplay = false;
+VoiceReplayRecording g_voiceSavedRecording; // last saved data; fallback when the loader hands back nothing
+bool g_voiceSavedValid = false;
+bool g_voiceFallbackUsed = false;
+std::chrono::steady_clock::time_point g_voiceSavedAt{};
+constexpr auto kReplayFallbackWindow = std::chrono::seconds(5);
 
 struct VoiceReplayCursor {
     bool valid = false;
@@ -107,6 +156,7 @@ bool SoundMuted(SoundTemplate sound)
         return !g_settings.soundBackShout;
     case kSoundDropWeapon1:
     case kSoundDropWeapon2:
+    case kSoundDropWeapon3:
     case kSoundDropWeapon4:
     case kSoundDropWeapon5:
         return !g_settings.soundDropWeapon;
@@ -121,6 +171,16 @@ bool CreateSound(SoundTemplate sound, uint32_t sourceId)
 {
     if (SoundMuted(sound)) {
         return true; // keep voice timing/outcomes unchanged; only skip creating the emitter
+    }
+    game::Vector3 position{};
+    bool hasPosition = false;
+    if (void* speaker = sourceId ? Units_Human(sourceId) : nullptr) {
+        position = game::Entity_Common_m_origin(speaker);
+        position.y += 1.5f;
+        hasPosition = true;
+    }
+    if (posaudio::Play(kSoundTemplates[sound], hasPosition ? &position : nullptr)) {
+        return true;
     }
     void* client = *game::g_pGameClient;
     if (!client || !game::SoundEmitter_Client_Init || g_soundEmitterFailed[sound]) {
@@ -158,16 +218,16 @@ bool PlaySound(SoundTemplate sound, uint32_t sourceId, int now)
     return CreateSound(sound, sourceId);
 }
 
-// Picks a random clip from the pool, never the same clip twice in a row, and applies the global and per-enemy
-// cooldowns. The cooldowns are game time, so they stop while paused and slow down with slow motion.
-bool PlayVoice(const SoundTemplate* pool, int count, Exposed& exposed, int now, uint32_t sourceId)
+// Picks a random clip from the pool, never the same clip twice in a row within that pool, and applies the global and
+// per-enemy cooldowns. The cooldowns are game time, so they stop while paused and slow down with slow motion.
+bool PlayVoice(const SoundTemplate* pool, int count, Exposed& exposed, int now, uint32_t sourceId, SoundTemplate& last)
 {
     if (count <= 0 || BlindInCooldown(now, g_lastVoiceMs, kVoiceGlobalCooldownMs) ||
         BlindInCooldown(now, exposed.lastVoiceMs, kVoiceHumanCooldownMs)) {
         return false;
     }
     int index = static_cast<int>(BlindRng()() % count);
-    if (count > 1 && pool[index] == g_lastVoiceTemplate) {
+    if (count > 1 && pool[index] == last) {
         index = (index + 1) % count;
     }
     const SoundTemplate sound = pool[index];
@@ -175,25 +235,35 @@ bool PlayVoice(const SoundTemplate* pool, int count, Exposed& exposed, int now, 
         return false;
     }
     g_lastVoiceMs = now;
-    g_lastVoiceTemplate = sound;
+    last = sound;
     exposed.lastVoiceMs = now;
     return true;
 }
 
 // The drop-weapon command is rule-driven (team cooldown covers it), so other voices' cooldown doesn't suppress it.
+// A shuffled bag plays every clip once per cycle (pseudo-random order) and avoids repeating across bag boundaries.
 bool PlayDropWeaponVoice(Exposed& exposed, int now, uint32_t sourceId)
 {
-    const int count = static_cast<int>(std::size(kDropWeaponShouts));
-    int index = static_cast<int>(BlindRng()() % count);
-    if (count > 1 && kDropWeaponShouts[index] == g_lastVoiceTemplate) {
-        index = (index + 1) % count;
+    constexpr int count = static_cast<int>(std::size(kDropWeaponShouts));
+    if (g_dropWeaponBagPos >= count) {
+        for (int i = 0; i < count; ++i) {
+            g_dropWeaponBag[i] = i;
+        }
+        for (int i = count - 1; i > 0; --i) {
+            const int j = static_cast<int>(BlindRng()() % (i + 1));
+            std::swap(g_dropWeaponBag[i], g_dropWeaponBag[j]);
+        }
+        if (count > 1 && kDropWeaponShouts[g_dropWeaponBag[0]] == g_lastDropWeapon) {
+            std::swap(g_dropWeaponBag[0], g_dropWeaponBag[1]);
+        }
+        g_dropWeaponBagPos = 0;
     }
-    const SoundTemplate sound = kDropWeaponShouts[index];
+    const SoundTemplate sound = kDropWeaponShouts[g_dropWeaponBag[g_dropWeaponBagPos++]];
     if (!PlaySound(sound, sourceId, now)) {
         return false;
     }
     g_lastVoiceMs = now;
-    g_lastVoiceTemplate = sound;
+    g_lastDropWeapon = sound;
     exposed.lastVoiceMs = now;
     return true;
 }
@@ -211,6 +281,10 @@ void SaveReplay(DK2ML_ReplayWriter* out, void*)
     if (w.Ok()) {
         DebugLog("replay: saving %zu voice events", g_voiceRecording.events.size());
     }
+    g_voiceSavedRecording = g_voiceRecording;
+    g_voiceSavedAt = std::chrono::steady_clock::now();
+    g_voiceSavedValid = true;
+    g_voiceFallbackUsed = false;
 }
 
 void LoadReplay(const void* data, size_t size, void*)
@@ -218,10 +292,24 @@ void LoadReplay(const void* data, size_t size, void*)
     g_voiceHaveReplay = false;
     g_voiceReplayData.events.clear();
     g_voiceReplayCursor = {};
+    if (!data || size == 0) {
+        const auto now = std::chrono::steady_clock::now();
+        if (g_voiceSavedValid && now - g_voiceSavedAt <= kReplayFallbackWindow) {
+            g_voiceReplayData = g_voiceSavedRecording;
+            g_voiceHaveReplay = true;
+            g_voiceFallbackUsed = true;
+            g_voiceSavedAt = now;
+            DebugLog("replay: loader had no data; using the just-saved %zu voice events",
+                     g_voiceReplayData.events.size());
+            return;
+        }
+        DebugLog("replay: no usable voice events in this replay");
+        return;
+    }
     uint16_t format = 0;
     uint32_t count = 0;
     dk2ml::ByteReader in{data, size};
-    if (!data || size < 6 || !in.Get(&format) || format != kVoiceReplayFormat || !in.Get(&count) ||
+    if (!in.Get(&format) || format != kVoiceReplayFormat || !in.Get(&count) ||
         count > kMaxVoiceReplayEvents || static_cast<size_t>(count) * 9 > size - 6) {
         DebugLog("replay: no usable voice events in this replay");
         return;
@@ -242,6 +330,8 @@ void LoadReplay(const void* data, size_t size, void*)
                      [](const VoiceReplayEvent& a, const VoiceReplayEvent& b) { return a.timeMs < b.timeMs; });
     g_voiceReplayData = std::move(recording);
     g_voiceHaveReplay = true;
+    g_voiceSavedValid = false;
+    g_voiceFallbackUsed = false;
     DebugLog("replay: %zu voice events", g_voiceReplayData.events.size());
 }
 
@@ -249,21 +339,24 @@ void LoadReplay(const void* data, size_t size, void*)
 
 bool Blind_DropWeaponCommand(Exposed& exposed, uint32_t sourceId, float distanceM, int now)
 {
-    if (now < g_lastDropCommandMs) {
-        g_lastDropCommandMs = -1000000;
-        g_dropCommandUntilMs = -1000000;
+    if (now < g_dropCommandClockMs) {
+        ResetDropCommands();
     }
-    if (!g_settings.blindDropWeapon || distanceM > kDropWeaponRangeM) {
+    if (now > g_dropCommandClockMs) {
+        g_dropCommandClockMs = now;
+    }
+    if (!g_settings.blindDropWeapon || sourceId == 0 || distanceM > kDropWeaponRangeM) {
         return false;
     }
-    if (now < g_dropCommandUntilMs) {
-        return true; // covered by the shout that just went out
+    DropCommandState& state = DropCommandStateFor(sourceId);
+    if (now < state.coverUntilMs) {
+        return true; // covered by this trooper's shout still in the air
     }
-    if (BlindInCooldown(now, g_lastDropCommandMs, kDropWeaponCooldownMs)) {
+    if (BlindInCooldown(now, state.lastMs, kDropWeaponCooldownMs)) {
         return false;
     }
-    g_lastDropCommandMs = now;
-    g_dropCommandUntilMs = now + kDropWeaponWaveMs;
+    state.lastMs = now;
+    state.coverUntilMs = now + kDropWeaponCoverMs;
     PlayDropWeaponVoice(exposed, now, sourceId);
     return true;
 }
@@ -272,11 +365,13 @@ bool Blind_PlayVoice(BlindVoicePool pool, Exposed& exposed, int now, uint32_t so
 {
     switch (pool) {
     case BlindVoicePool::Cries:
-        return PlayVoice(kBlindCries, static_cast<int>(std::size(kBlindCries)), exposed, now, sourceId);
+        return PlayVoice(kBlindCries, static_cast<int>(std::size(kBlindCries)), exposed, now, sourceId, g_lastCry);
     case BlindVoicePool::BackShouts:
-        return PlayVoice(kBackShouts, static_cast<int>(std::size(kBackShouts)), exposed, now, sourceId);
+        return PlayVoice(kBackShouts, static_cast<int>(std::size(kBackShouts)), exposed, now, sourceId,
+                         g_lastBackShout);
     case BlindVoicePool::DropWeapon:
-        return PlayVoice(kDropWeaponShouts, static_cast<int>(std::size(kDropWeaponShouts)), exposed, now, sourceId);
+        return PlayVoice(kDropWeaponShouts, static_cast<int>(std::size(kDropWeaponShouts)), exposed, now, sourceId,
+                         g_lastDropWeapon);
     }
     return false;
 }
@@ -284,9 +379,11 @@ bool Blind_PlayVoice(BlindVoicePool pool, Exposed& exposed, int now, uint32_t so
 void BlindVoice_MissionStart()
 {
     g_lastVoiceMs = -1000000;
-    g_lastVoiceTemplate = kSoundCount;
-    g_dropCommandUntilMs = -1000000;
-    g_lastDropCommandMs = -1000000;
+    g_lastCry = kSoundCount;
+    g_lastBackShout = kSoundCount;
+    g_lastDropWeapon = kSoundCount;
+    g_dropWeaponBagPos = static_cast<int>(std::size(kDropWeaponShouts));
+    ResetDropCommands();
     g_voiceRecording.events.clear();
     g_voiceReplayCursor = {};
     for (int i = 0; i < kSoundCount; ++i) {
@@ -351,6 +448,9 @@ void Blind_SoundTick()
 
 void Blind_AudioReplayTick()
 {
+    if (g_voiceFallbackUsed && g_voiceSavedValid && game::GameCommon_IsReplaying()) {
+        g_voiceSavedAt = std::chrono::steady_clock::now();
+    }
     if (!game::GameCommon_IsReplaying() || !g_voiceHaveReplay || g_voiceReplayData.events.empty()) {
         return;
     }

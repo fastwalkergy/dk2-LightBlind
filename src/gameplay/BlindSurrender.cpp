@@ -1,6 +1,6 @@
 // Surrender on dazzle: an arrest target (HVT, Human_Template::isVIP) gives up right after being dazzled so it stops
 // fighting/fleeing and the vanilla arrest order accepts it; regular enemies do so rarely (blindAiSurrenderPct), with
-// three times the chance when a Drop your weapon shout played.
+// twice the chance when a Drop your weapon shout played.
 #include <algorithm>
 #include <cstdint>
 
@@ -13,7 +13,7 @@
 namespace {
 
 bool g_surrenderHookReady = false;
-constexpr float kDropWeaponSurrenderMul = 3.0f;
+constexpr float kDropWeaponSurrenderMul = 2.0f;
 
 // Runs before Human_Server::Die clears the entity's state: a surrendered target that is killed must not stay
 // flagged as surrendered, or the arrest objective reports it as arrested instead of killed.

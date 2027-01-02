@@ -23,6 +23,7 @@ add_library(${PROJECT_NAME} SHARED
     src/gameplay/BlindSurrender.cpp
     src/gameplay/BlindSurrenderHold.cpp
     src/gameplay/BlindVoice.cpp
+    src/gameplay/PositionalSound.cpp
     src/lasers/Engagement.cpp
     src/lasers/Guns.cpp
     src/lasers/Lasers.cpp

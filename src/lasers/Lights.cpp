@@ -2,12 +2,14 @@
 // made on first use and placed every frame from the laser beam (Lasers.cpp), with a brightness flicker on top.
 // The light itself is client-side: the AI doesn't see it. While it's on, enemies in its cone are stunned by Blind.cpp.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 #include <unordered_map>
 #include <vector>
 
 #include "Lasers.h"
+#include "gameplay/PositionalSound.h"
 #include "game/Game.h"
 
 namespace {
@@ -50,17 +52,36 @@ std::unordered_map<void*, Piece> g_overheatIcons; // by Human_Client
 bool g_overheatCreateFailed = false;
 bool g_overheatLoggedFailure = false;
 
-// The light switch's click: a one-shot runtime SoundEmitter from the mod's entity XML. Only the latest one is kept;
-// if it is still alive on the next press it is flagged for deletion, so presses don't pile up entities.
+// The light switch's click: positional SoundManager playback, falling back to one-shot runtime SoundEmitters from
+// the mod's entity XML. Only the latest fallback emitter is kept; if it is still alive on the next press it is
+// flagged for deletion, so presses don't pile up entities.
+constexpr const char* kSwitchSoundId = "dk2ml_vlasers_light_switch";
 constexpr const char* kSwitchSoundTemplate = "dk2ml_vlasers_switch_sfx";
 Piece g_switchSound;
 bool g_switchSoundFailed = false;
 enum LightSoundState : uint8_t { kLightOff = 0, kLightSteady = 1, kLightStrobe = 2 };
 std::unordered_map<uint32_t, uint8_t> g_lightStates; // 0 off, 1 steady, 2 strobe
 
-std::vector<int32_t> g_switchRecording; // this mission, in play
-std::vector<int32_t> g_switchReplayData; // the replay being watched, from its file
+struct SwitchEvent {
+    int32_t timeMs;
+    uint32_t sourceId;
+    uint8_t state;
+    uint8_t mode;
+};
+struct ReplayLightState {
+    uint8_t state = kLightOff;
+    uint8_t mode = 0;
+};
+std::vector<SwitchEvent> g_switchRecording; // this mission, in play
+std::vector<SwitchEvent> g_switchReplayData; // the replay being watched, from its file
 bool g_switchHaveReplay = false;
+bool g_switchHaveVisualReplay = false;
+std::unordered_map<uint32_t, ReplayLightState> g_replayLightStates;
+std::vector<SwitchEvent> g_switchSavedRecording; // last saved data; fallback when the loader hands back nothing
+bool g_switchSavedValid = false;
+bool g_switchFallbackUsed = false;
+std::chrono::steady_clock::time_point g_switchSavedAt{};
+constexpr auto kSwitchReplayFallbackWindow = std::chrono::seconds(5);
 struct SwitchReplayCursor {
     bool valid = false;
     int lastTimeMs = 0;
@@ -68,7 +89,7 @@ struct SwitchReplayCursor {
 };
 SwitchReplayCursor g_switchReplayCursor;
 constexpr char kSwitchReplayKey[] = "era.vlasers.lightsfx";
-constexpr uint16_t kSwitchReplayFormat = 1;
+constexpr uint16_t kSwitchReplayFormat = 2;
 constexpr uint32_t kMaxSwitchReplayEvents = 65535;
 constexpr int kReplayStartWindowMs = 500;
 constexpr int kReplaySkipGapMs = 5000;
@@ -376,9 +397,12 @@ int DestructorPre(DK2ML_Regs* regs, void*)
     return DK2ML_CALL_ORIGINAL;
 }
 
-bool CreateSwitchSound()
+bool CreateSwitchSound(const game::Vector3* position)
 {
     if (!g_settings.soundLightSwitch) {
+        return true;
+    }
+    if (posaudio::Play(kSwitchSoundId, position)) {
         return true;
     }
     void* client = *game::g_pGameClient;
@@ -401,15 +425,37 @@ bool CreateSwitchSound()
     return true;
 }
 
-void RecordSwitchClick()
+void RecordSwitchEvent(uint32_t sourceId, uint8_t state, uint8_t mode)
 {
-    if (g_switchRecording.size() >= kMaxSwitchReplayEvents) {
+    if (game::GameCommon_IsReplaying() || g_switchRecording.size() >= kMaxSwitchReplayEvents) {
         return;
     }
     void* client = *game::g_pGameClient;
     if (client) {
-        g_switchRecording.push_back(game::GameCommon_m_gameTime(client));
+        g_switchRecording.push_back({game::GameCommon_m_gameTime(client), sourceId, state, mode});
     }
+}
+
+void ApplyReplaySwitchEvent(const SwitchEvent& event, bool playSound)
+{
+    if (g_switchHaveVisualReplay) {
+        if (event.state == kLightOff) {
+            g_replayLightStates.erase(event.sourceId);
+        } else {
+            g_replayLightStates[event.sourceId] = {event.state, event.mode};
+        }
+    }
+    if (!playSound) {
+        return;
+    }
+    game::Vector3 position{};
+    const game::Vector3* at = nullptr;
+    if (void* human = event.sourceId ? Units_Human(event.sourceId) : nullptr) {
+        position = game::Entity_Common_m_origin(human);
+        position.y += 1.2f;
+        at = &position;
+    }
+    CreateSwitchSound(at);
 }
 
 void SaveSwitchReplay(DK2ML_ReplayWriter* out, void*)
@@ -417,41 +463,81 @@ void SaveSwitchReplay(DK2ML_ReplayWriter* out, void*)
     dk2ml::ReplayOut w{game::api, out};
     w.Put<uint16_t>(kSwitchReplayFormat);
     w.Put<uint32_t>(static_cast<uint32_t>(g_switchRecording.size()));
-    for (int32_t timeMs : g_switchRecording) {
-        w.Put<int32_t>(timeMs);
+    for (const SwitchEvent& event : g_switchRecording) {
+        w.Put<int32_t>(event.timeMs);
+        w.Put<uint32_t>(event.sourceId);
+        w.Put<uint8_t>(event.state);
+        w.Put<uint8_t>(event.mode);
     }
     if (w.Ok()) {
-        DebugLog("replay: saving %zu light switch clicks", g_switchRecording.size());
+        DebugLog("replay: saving %zu light switch events", g_switchRecording.size());
     }
+    g_switchSavedRecording = g_switchRecording;
+    g_switchSavedAt = std::chrono::steady_clock::now();
+    g_switchSavedValid = true;
+    g_switchFallbackUsed = false;
 }
 
 void LoadSwitchReplay(const void* data, size_t size, void*)
 {
     g_switchHaveReplay = false;
+    g_switchHaveVisualReplay = false;
     g_switchReplayData.clear();
     g_switchReplayCursor = {};
+    g_replayLightStates.clear();
+    if (!data || size == 0) {
+        const auto now = std::chrono::steady_clock::now();
+        if (g_switchSavedValid && now - g_switchSavedAt <= kSwitchReplayFallbackWindow) {
+            g_switchReplayData = g_switchSavedRecording;
+            g_switchHaveReplay = true;
+            g_switchHaveVisualReplay = true;
+            g_switchFallbackUsed = true;
+            g_switchSavedAt = now;
+            DebugLog("replay: loader had no data; using the just-saved %zu light switch events",
+                     g_switchReplayData.size());
+            return;
+        }
+        DebugLog("replay: no usable light switch events in this replay");
+        return;
+    }
     uint16_t format = 0;
     uint32_t count = 0;
     dk2ml::ByteReader in{data, size};
-    if (!data || size < 6 || !in.Get(&format) || format != kSwitchReplayFormat || !in.Get(&count) ||
-        count > kMaxSwitchReplayEvents || static_cast<size_t>(count) * 4 > size - 6) {
-        DebugLog("replay: no usable light switch clicks in this replay");
+    if (!in.Get(&format) || (format != 1 && format != kSwitchReplayFormat) || !in.Get(&count) ||
+        count > kMaxSwitchReplayEvents || static_cast<size_t>(count) * (format == 1 ? 4 : 10) > size - 6) {
+        DebugLog("replay: no usable light switch events in this replay");
         return;
     }
-    std::vector<int32_t> clicks;
-    clicks.reserve(count);
+    std::vector<SwitchEvent> events;
+    events.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         int32_t timeMs = 0;
         if (!in.Get(&timeMs)) {
-            DebugLog("replay: bad light switch replay data; no switch clicks");
+            DebugLog("replay: bad light switch replay data; no switch events");
             return;
         }
-        clicks.push_back(timeMs);
+        if (format == 1) {
+            events.push_back({timeMs, 0, kLightOff, 0});
+            continue;
+        }
+        uint32_t sourceId = 0;
+        uint8_t state = 0;
+        uint8_t mode = 0;
+        if (!in.Get(&sourceId) || !in.Get(&state) || !in.Get(&mode) || state > kLightStrobe) {
+            DebugLog("replay: bad light switch replay data; no switch events");
+            return;
+        }
+        events.push_back({timeMs, sourceId, state, mode});
     }
-    std::stable_sort(clicks.begin(), clicks.end());
-    g_switchReplayData = std::move(clicks);
+    std::stable_sort(events.begin(), events.end(),
+                     [](const SwitchEvent& a, const SwitchEvent& b) { return a.timeMs < b.timeMs; });
+    g_switchReplayData = std::move(events);
     g_switchHaveReplay = true;
-    DebugLog("replay: %zu light switch clicks", g_switchReplayData.size());
+    g_switchHaveVisualReplay = format == kSwitchReplayFormat;
+    g_switchSavedValid = false;
+    g_switchFallbackUsed = false;
+    DebugLog("replay: %zu light switch events%s", g_switchReplayData.size(),
+             g_switchHaveVisualReplay ? "" : " (legacy click-only)");
 }
 
 } // namespace
@@ -477,7 +563,9 @@ void Lights_Show(void* human, const LightStyle& style, const game::Vector3& from
 
     if (void* spot = Get(tracked, kSpot, true)) {
         ShowSpot(spot, style, from, aim, level);
-        Blind_AddLight(human, from, aim, style, strobing, focused);
+        if (!game::GameCommon_IsReplaying()) {
+            Blind_AddLight(human, from, aim, style, strobing, focused);
+        }
     }
     if (void* glow = Get(tracked, kGlow, style.glow)) {
         if (style.glow) {
@@ -597,10 +685,12 @@ void Lights_MissionStart()
     g_lightStates.clear();
     g_switchRecording.clear();
     g_switchReplayCursor = {};
+    g_replayLightStates.clear();
 }
 
-// The light's logical state: off, steady on, or strobe active. A change plays one click; strobe flashes do not.
-void Lights_NotifyActive(void* human, bool active, bool strobing)
+// The light's logical state: off, steady on, or strobe active. A change records one replay event and plays one
+// click; strobe flashes do not.
+void Lights_NotifyActive(void* human, bool active, bool strobing, int mode)
 {
     if (!human) {
         return;
@@ -624,22 +714,44 @@ void Lights_NotifyActive(void* human, bool active, bool strobing)
     } else {
         g_lightStates.emplace(id, next);
     }
-    Lights_PlaySwitchSound();
-}
-
-// Client frame / main thread only (the hotkey and wheel-button handlers). The template's SoundEmitter is heard at full
-// volume everywhere (min/max attenuation 1000 m), so the emitter needs no position.
-void Lights_PlaySwitchSound()
-{
     if (game::GameCommon_IsReplaying()) {
         return;
     }
-    RecordSwitchClick();
-    CreateSwitchSound();
+    RecordSwitchEvent(id, next, next == kLightSteady ? 0 : static_cast<uint8_t>(mode));
+    game::Vector3 position = game::Entity_Common_m_origin(human);
+    position.y += 1.2f;
+    CreateSwitchSound(&position);
+}
+
+bool Lights_ReplayState(uint32_t id, uint8_t* state, uint8_t* mode)
+{
+    if (!g_switchHaveVisualReplay) {
+        return false;
+    }
+    auto found = g_replayLightStates.find(id);
+    if (found == g_replayLightStates.end()) {
+        if (state) {
+            *state = kLightOff;
+        }
+        if (mode) {
+            *mode = 0;
+        }
+    } else {
+        if (state) {
+            *state = found->second.state;
+        }
+        if (mode) {
+            *mode = found->second.mode;
+        }
+    }
+    return true;
 }
 
 void Lights_AudioReplayTick()
 {
+    if (g_switchFallbackUsed && g_switchSavedValid && game::GameCommon_IsReplaying()) {
+        g_switchSavedAt = std::chrono::steady_clock::now();
+    }
     if (!game::GameCommon_IsReplaying() || !g_switchHaveReplay || g_switchReplayData.empty()) {
         return;
     }
@@ -648,11 +760,13 @@ void Lights_AudioReplayTick()
         return;
     }
     const int now = game::GameCommon_m_gameTime(client);
-    const std::vector<int32_t>& clicks = g_switchReplayData;
+    const std::vector<SwitchEvent>& events = g_switchReplayData;
     SwitchReplayCursor& cursor = g_switchReplayCursor;
     auto skipTo = [&](int timeMs) {
+        g_replayLightStates.clear();
         cursor.next = 0;
-        while (cursor.next < clicks.size() && clicks[cursor.next] <= timeMs) {
+        while (cursor.next < events.size() && events[cursor.next].timeMs <= timeMs) {
+            ApplyReplaySwitchEvent(events[cursor.next], false);
             ++cursor.next;
         }
     };
@@ -670,9 +784,9 @@ void Lights_AudioReplayTick()
         cursor.lastTimeMs = now;
         return;
     }
-    while (cursor.next < clicks.size() && clicks[cursor.next] <= now) {
+    while (cursor.next < events.size() && events[cursor.next].timeMs <= now) {
+        ApplyReplaySwitchEvent(events[cursor.next], true);
         ++cursor.next;
-        CreateSwitchSound();
     }
     cursor.lastTimeMs = now;
 }

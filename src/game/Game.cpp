@@ -29,6 +29,11 @@ dk2ml::Fn<void*(void*, const char*, const void*, bool)> GameClient_CreateRuntime
 dk2ml::Fn<void(void*)> Light_Client_Init{"Light_Client::Init"};
 // the weapon light's switch click (mod/entities/dk2ml_vlasers.xml)
 dk2ml::Fn<void(void*)> SoundEmitter_Client_Init{"SoundEmitter_Client::Init", dk2ml::Optional};
+dk2ml::Fn<void(void*, const char*, bool)> HashedString_Ctor{"??0HashedString@@QEAA@PEBD_N@Z", dk2ml::Optional};
+dk2ml::Fn<bool(const void*)> SoundManager_IsSoundIDValid{"?IsSoundIDValid@SoundManager@@YA_NAEBVHashedString@@@Z",
+                                                         dk2ml::Optional};
+dk2ml::Fn<unsigned int(const void*, unsigned int, unsigned int, const void*, const Vector3*)> SoundManager_Play{
+    "SoundManager::Play", dk2ml::Optional};
 dk2ml::Fn<bool(const Vector3*, const Vector3*, float, const void*, uint32_t, bool)> GameCommon_HasLineOfSight{
     "?HasLineOfSight@GameCommon@@SA_NAEBVVector3@@0MPEBVEntity_Common@@I_N@Z"};
 dk2ml::Enum COL_MOVEMENT_BLOCK{"eCollisionFlags", "COL_MOVEMENT_BLOCK", dk2ml::Optional};

@@ -2,7 +2,27 @@ Workshop 更新日志（新条目置顶；中文在上、英文在下；只写�
 
 ---
 
-更新于：2027 年 1 月 1 日 下午 3:42
+更新于：2027 年 1 月 2 日
+
+中文
+
+- 新增 “经典 / 拟真” 两种致盲算法（默认拟真）：白天按屋顶区分室内外，室内约 6 折、露天仅直射眼睛有效；加入距离与偏离光束中心衰减、多灯叠加与不同方向夹角加成、暗适应、近距离后像、中心凝视及冷白/暖红差异；屋顶数据不可用时自动回退经典。
+- 新增 “音频” 设置分类：可分别关闭灯光开关音、致盲惨叫、背身惊叫和放下武器喊话；语音与开关音改为按发声者位置三维播放。
+- 改进放下武器喊话：改为由实际用灯照到敌人、视线无遮挡且在 10 米内的队员自动喊话，不同队员各自冷却（同一队员 2 秒冷却、喊话覆盖 1.2 秒）；新增第 5 条英文语音，5 条语音采用洗牌袋随机，每轮都会轮到且不会立即重复；被喊话覆盖的敌人投降概率为 2 倍。
+- 调整普通敌人被灯光致盲后的默认投降概率为 4%（被放下武器喊话覆盖时为 8%），可在设置中调整。
+- 回放支持语音与灯光开关音按原始位置重放，并记录和重放每名队员灯光的开关、常亮、频闪状态；修复部分即时回放中灯光、语音和声音不重放的问题。
+
+English
+
+- Added Classic and Realistic blind algorithms (Realistic by default): daytime uses roof data to distinguish indoors from outdoors, with about 60% effect under a roof and only direct eye hits outdoors; added distance and off-center falloff, multi-light stacking and angle bonus, dark adaptation, close-range afterimage, center gaze and cool/warm light differences; falls back to Classic when roof data is unavailable.
+- Added an Audio settings category to turn off the light switch click, blind cries, back-alert shouts and drop-weapon shouts separately; voices and switch clicks now play in 3D at the speaker's position.
+- Improved the drop-weapon command: only a trooper whose light actually reaches the enemy with clear line of sight and within 10 m shouts, with per-trooper cooldowns (2 s cooldown and a 1.2 s cover window for the same trooper); added a fifth English voice clip and a shuffled bag so all five clips play once per cycle with no immediate repeat; enemies covered by a shout roll 2x the surrender chance.
+- Adjusted the default surrender chance for regular enemies dazzled by a light to 4% (8% when covered by a drop-weapon shout), adjustable in settings.
+- Replays now restore voice clips and switch clicks at their original positions, and record/replay each trooper's light on/off, steady and strobe state; fixed some instant replays where light states, voices and sounds were not replayed.
+
+---
+
+更新于：2027 年 1 月 1 日
 
 中文
 
@@ -20,7 +40,7 @@ English
 
 ---
 
-更新于：2027 年 1 月 1 日 下午 12:18
+更新于：2027 年 1 月 1 日
 
 中文
 
@@ -38,7 +58,7 @@ English
 
 ---
 
-更新于：2026 年 12 月 31 日 上午 10:52
+更新于：2026 年 12 月 31 日
 
 中文
 
@@ -52,7 +72,7 @@ English
 
 ---
 
-更新于：2026 年 12 月 31 日 上午 9:50
+更新于：2026 年 12 月 31 日
 
 中文
 
@@ -72,13 +92,13 @@ English
 
 ---
 
-更新于：2026 年 12 月 31 日 上午 9:47
+更新于：2026 年 12 月 31 日
 
 （无正文）
 
 ---
 
-更新于：2026 年 12 月 30 日 下午 11:27
+更新于：2026 年 12 月 30 日
 
 - 新增 `Auto`、`Strobe`、`Random strobe` 三种交战行为模式；`Auto` 每次进入交战时随机选择 `Strobe` 或 `Random strobe`，随机爆闪默认在 14–18 Hz 间逐周期变化 / Added `Auto`, `Strobe`, and `Random strobe` behavior modes; `Auto` randomly picks `Strobe` or `Random strobe` each engagement, and random strobe varies between 14–18 Hz per cycle.
 - 修复直射眼睛判定：眼睛位于灯光光锥内即算直射，余光只用于眼睛不在光锥内但身体仍被照到的情况 / Fixed direct eye-hit detection: eyes inside the light cone now count as a direct hit; glance only applies when the eyes are outside the cone but the body is still covered.
@@ -87,7 +107,7 @@ English
 
 ---
 
-更新于：2026 年 12 月 30 日 下午 9:53
+更新于：2026 年 12 月 30 日
 
 - 模组独立为 Light Blind - Tactical Dazzle，改用独立设置目录，并支持自动迁移旧版设置及手动重新导入 / Standalone edition renamed to Light Blind - Tactical Dazzle with its own config directory, automatic migration from old settings, and manual re-import options.
 - 新增多灯叠加：同一目标被多盏灯同时有效照射时，每多一盏灯增加 50% 致盲时长（可调，最高 3 倍）/ Added multi-light stacking: each additional effective light on the same target adds 50% blind duration (adjustable, up to 3x).
@@ -95,14 +115,14 @@ English
 
 ---
 
-更新于：2026 年 12 月 30 日 下午 6:50
+更新于：2026 年 12 月 30 日
 
 - 新增多灯叠加：同一目标被多个队友的灯同时有效照射时，每多一盏灯额外增加 50% 致盲时长（可调，0 = 关闭，最高 3 倍） / Multi-light stacking: each additional trooper light dazzling the same target adds 50% blind time (adjustable, 0 = off, capped at 3x)
 - 新增逮捕目标投降：HVT 等可逮捕目标被灯光致盲后立即结束当前行动并进入已投降/可逮捕状态，可直接逮捕无需近战；普通敌人每次新暴露默认 2% 概率投降（可在设置调整，0 = 关闭） / Arrest targets (HVT) now surrender right after being dazzled: current actions end and they become ready to arrest without melee; regular enemies have a 2% chance to surrender on each new exposure (adjustable, 0 = off)
 
 ---
 
-更新于：2026 年 12 月 30 日 下午 5:02
+更新于：2026 年 12 月 30 日
 
 - 新增喊叫语音：新致盲默认 25%（两段惨叫随机）、背身惊动默认 45%（三段喊叫随机），不会连续重复；全局间隔 2.5 秒、同一敌人 8 秒；敌人死亡时声音立即停止 / New shout voices: 25% on a new dazzle (two blind cries) and 45% when alerted from behind (three shouts), no immediate repeats; 2.5 s global and 8 s per-enemy cooldown; the voice stops when the enemy dies
 - 新增灯光开关提示音：手动开关灯光以及交战行为自动爆闪开始、结束时播放，持续频闪期间不重复 / New light switch click on manual toggle and when the automatic engagement strobe starts and stops; continuous strobing stays silent
@@ -112,14 +132,14 @@ English
 
 ---
 
-更新于：2026 年 12 月 30 日 上午 9:36
+更新于：2026 年 12 月 30 日
 
 - 暂时关闭惊慌乱射：致盲时敌人不再随机开枪，Modloader 菜单中移除了相关设置项 / Panic fire temporarily disabled: blinded enemies no longer fire randomly, and its menu options are removed
 - 致盲功能用到的游戏内部符号改为按 PDB 名称绑定并集中管理，不再使用写死的偏移；游戏更新后若缺少某个符号，只会跳过对应的小功能，其余致盲效果照常工作 / Blind feature internals now resolve by PDB name in one place instead of hardcoded offsets; if a symbol is missing after a game update, only that part is skipped and the rest keeps working
 
 ---
 
-更新于：2026 年 12 月 29 日 下午 9:34
+更新于：2026 年 12 月 29 日
 
 - 灯光致盲：常亮每次暴露致盲一次，频闪持续致盲，支持余光与距离衰减 / Tactical lights stun enemies: steady dazzles once per exposure, strobe re-dazzles, glances and distance falloff supported
 - 背身被照时惊动敌人（可设置） / Back-lit enemies are alerted and investigate the light (adjustable)
@@ -129,7 +149,7 @@ English
 
 ---
 
-更新于：2026 年 12 月 29 日 下午 2:44
+更新于：2026 年 12 月 29 日
 
 Light Blind fork
 

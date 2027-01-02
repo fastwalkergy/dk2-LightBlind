@@ -146,6 +146,7 @@ game::Vector3 RightOfBeam(void* human, const game::Vector3& forward)
 
 bool g_initFaked = false;
 bool g_hookReady = false; // all laser hooks installed; partial installs stay completely inert (fail-open)
+bool g_replayProbeLogged = false;
 
 // Init's laser conditions besides night.
 bool GetsLaser(void* human)
@@ -223,12 +224,12 @@ bool StrobeOn(void* human, int mode, const Behaviors& behaviors)
 }
 
 // The switches, overridden by the engagement behavior while engaging.
-bool Shown(void* human, Kind kind, bool hasGear, bool engaging, const Behaviors& behaviors, int mode)
+bool Shown(void* human, Kind kind, bool hasGear, bool engaging, const Behaviors& behaviors, int mode, bool replaying)
 {
     if (!hasGear) {
         return false;
     }
-    bool wanted = Settings_On(kind) && Units_On(human, kind);
+    bool wanted = (replaying || Settings_On(kind)) && Units_On(human, kind);
     if (!engaging || !(IsLight(kind) ? behaviors.onLight : behaviors.onLaser)) {
         return wanted;
     }
@@ -239,12 +240,12 @@ bool Shown(void* human, Kind kind, bool hasGear, bool engaging, const Behaviors&
 }
 
 // Whether the light should be active at all this frame (ignoring the strobe's on/off phase).
-bool LightRequested(void* human, bool engaging, const Behaviors& behaviors)
+bool LightRequested(void* human, bool engaging, const Behaviors& behaviors, bool replaying)
 {
     if (!Guns_HasLight(human)) {
         return false;
     }
-    bool wanted = Settings_On(kLight) && Units_On(human, kLight);
+    bool wanted = (replaying || Settings_On(kLight)) && Units_On(human, kLight);
     if (!engaging || !behaviors.onLight) {
         return wanted;
     }
@@ -265,32 +266,59 @@ int UpdatePre(DK2ML_Regs* regs, void*)
     void* human = reinterpret_cast<void*>(regs->scratch[0]);
     bool* night = game::NightFlag();
     bool* nvg = game::NvgFlag();
+    const bool replaying = game::GameCommon_IsReplaying();
+    if (replaying && !g_replayProbeLogged) {
+        g_replayProbeLogged = true;
+        DebugLog("replay: laser update hook active (light=%d ray=%d)",
+                 game::Human_Client_m_pLaserLight(human) != nullptr, game::Human_Client_m_pLaserRay(human) != nullptr);
+    }
     if (!night || !nvg || game::Editing() || !game::Human_Client_m_pLaserLight(human)) {
         return DK2ML_CALL_ORIGINAL;
     }
 
     bool irView = game::NvgView();
     const Behaviors& behaviors = Settings_Behaviors(irView);
-    bool engaging = (behaviors.onLaser || behaviors.onLight) && Settings_On(kBehaviors) &&
+    bool engaging = (behaviors.onLaser || behaviors.onLight) && (replaying || Settings_On(kBehaviors)) &&
                     Units_On(human, kBehaviors) && Engagement_Active(human, behaviors);
     const int mode = Engagement_EffectiveMode(human, behaviors.mode, engaging);
-    bool laserOn = Shown(human, MakeKind(false, irView), Guns_HasLaser(human), engaging, behaviors, mode);
+    bool laserOn = Shown(human, MakeKind(false, irView), Guns_HasLaser(human), engaging, behaviors, mode, replaying);
     const bool hasLight = Guns_HasLight(human);
-    bool lightRequested = LightRequested(human, engaging, behaviors);
     int nowMs = 0;
     if (void* gameClient = *game::g_pGameClient) {
         nowMs = game::GameCommon_m_gameTime(gameClient);
     }
-    const bool lightReady = LightDelay_Gate(human, lightRequested, nowMs);
-    const bool wantsStrobe = lightRequested && lightReady && engaging && behaviors.onLight && hasLight &&
-                             IsStrobeMode(mode);
+    bool lightRequested = false;
+    bool lightReady = false;
+    bool lightOn = false;
+    bool lightStrobing = false;
     bool overheat = false;
-    const bool strobeAllowed = StrobeHeat_Update(human, wantsStrobe, nowMs, &overheat);
-    const int lightMode = wantsStrobe && !strobeAllowed ? kBehaviorSteady : mode;
-    bool lightOn = lightReady && Shown(human, kLight, hasLight, engaging, behaviors, lightMode);
-    bool lightStrobing = engaging && behaviors.onLight && IsStrobeMode(lightMode);
-    bool lightFocused = Engagement_FocusActive(human, lightOn, nowMs);
-    Lights_NotifyActive(human, lightRequested && lightReady, lightStrobing);
+    int lightMode = mode;
+    uint8_t replayState = 0;
+    uint8_t replayMode = 0;
+    if (replaying && Lights_ReplayState(game::Entity_Common_m_id(human), &replayState, &replayMode)) {
+        lightRequested = hasLight && replayState != 0;
+        lightReady = lightRequested;
+        lightMode = replayMode == kBehaviorRandomStrobe ? kBehaviorRandomStrobe : kBehaviorStrobe;
+        if (replayState == 1) {
+            lightOn = lightRequested;
+        } else if (replayState == 2) {
+            lightStrobing = lightRequested;
+            lightOn = lightRequested && StrobeOn(human, lightMode, behaviors);
+        }
+    } else {
+        lightRequested = LightRequested(human, engaging, behaviors, replaying);
+        lightReady = LightDelay_Gate(human, lightRequested, nowMs);
+        const bool wantsStrobe = lightRequested && lightReady && engaging && behaviors.onLight && hasLight &&
+                                 IsStrobeMode(mode);
+        const bool strobeAllowed = StrobeHeat_Update(human, wantsStrobe, nowMs, &overheat);
+        lightMode = wantsStrobe && !strobeAllowed ? kBehaviorSteady : mode;
+        lightOn = lightReady && Shown(human, kLight, hasLight, engaging, behaviors, lightMode, replaying);
+        lightStrobing = engaging && behaviors.onLight && IsStrobeMode(lightMode);
+        if (!replaying) {
+            Lights_NotifyActive(human, lightRequested && lightReady, lightStrobing, lightMode);
+        }
+    }
+    bool lightFocused = !replaying && Engagement_FocusActive(human, lightOn, nowMs);
     bool need = laserOn || lightOn;
     uint64_t state = (*night ? kWasNight : 0) | (*nvg ? kWasNvg : 0) | (laserOn ? kLaserOn : 0) |
                      (lightOn ? kLightOn : 0) | (lightStrobing ? kLightStrobing : 0) |

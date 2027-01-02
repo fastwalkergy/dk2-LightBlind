@@ -106,7 +106,7 @@ struct AwarenessEvent {
 4. 调用 `CmdQueueSurrender(true)`，同时设置服务端 `m_isSurrendered = true` 并镜像到客户端。
 5. 不直接写 `m_isArrested`；原版逮捕要求目标已投降且 `!m_isArrested`（并检查 `m_isControlable` 等原版条件）。
 
-HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通敌人每次新暴露默认 8% 概率投降，若本次成功触发“Drop your weapon!”喊话则按 3 倍（默认 24%）判定。
+HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通敌人每次新暴露默认 4% 概率投降，若本次被实际照到它的队员的“Drop your weapon!”喊话覆盖则按 2 倍（默认 8%）判定。
 
 ## 当前致盲判定与行为
 
@@ -258,15 +258,16 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 敌人直射眼睛是否 `CmdPinned`：固定 `50%`；余光不掷（不压制）；队友固定压制；
   - 普通致盲喊叫：`blindShout`，默认 25%；
   - 背身惊动喊叫：`blindBackShout`，默认 45%；
-  - 背身惊动喊叫：`blindBackShout`，默认 45%；
-  - 普通敌人致盲投降：`blindAiSurrenderPct`，默认 8%；HVT 必定投降，不掷随机。普通敌人在 `newExposure` 时掷一次，若本次命中被放下武器喊话覆盖（`dropWeapon == true`），判定概率乘 `3.0`（默认 24%）并封顶 100%；未被覆盖时仍按普通概率判定。旧配置里的 `blindAiSurrenderPct=2` 通过 `blindProbabilityV2` 迁移为 8。
+  - 普通敌人致盲投降：`blindAiSurrenderPct`，默认 4%；HVT 必定投降，不掷随机。普通敌人在 `newExposure` 时掷一次，若本次命中被放下武器喊话覆盖（`dropWeapon == true`），判定概率乘 `2.0`（默认 8%）并封顶 100%；未被覆盖时仍按普通概率判定。旧配置里的 `blindAiSurrenderPct=2` 通过 `blindProbabilityV2` 迁移为 8，再通过 `blindProbabilityV3` 迁移为 4。
   - 普通敌人致盲后退避：`blindRetreatPct`，默认 20%；在 `newExposure` 且未投降/未逮捕/非 HVT 时掷一次；视觉适应触发时也会以 `newExposure=true` 再掷一次（已退避中只延长，不重复掷）；HVT 不掷。
   - 附近敌方开火不掷随机，只按 250ms 时间窗、默认 12m 半径、90° 开火方向范围和 LOS 判定。
-- 放下武器喊话改为自动判定（不再掷概率，设置项 `blindDropWeapon` 默认 true；旧 `blindDropWeaponPct > 0` 迁移为开启，0 迁移为关闭）：条件为 `newExposure && isEnemy && !alreadyStunned`（`now >= exposed.lastStunEndMs`）、距离 `hits[best].distance <= 10m`；已投降敌人在 `Blind_FlushFrame` 开头已被跳过。全队共享 5000ms 冷却，触发喊话后设置 1500ms 覆盖窗口，窗口内其余新曝光敌人直接返回 `dropWeapon = true`（不重复创建语音）；窗口外且冷却中的新曝光返回 false。命令触发时调用 `PlayDropWeaponVoice` 从 4 条喊话中随机选一条（不连续重复），不受普通惨叫/背身喊叫的全局 2500ms 与同目标 8000ms 冷却限制（避免被其他语音挤掉）；`dropWeapon == true` 时本次不再尝试敌人惨叫，否则仍按 `blindShout` 尝试。语音创建失败或静音不改变命令结果（仍返回 true），静音时 `PlaySound` 返回 true 且更新冷却；`g_dropCommandUntilMs` / `g_lastDropCommandMs` 在任务开始或检测到时间倒退时重置。
-- 语音片段选择：致盲惨叫池 2 段、背身喊叫池 3 段、放下武器喊话池 4 段（`dk2ml_vlasers_drop_weapon_1/_2/_4/_5.wav`，均为单声道 48kHz 16-bit）；`index = rng() % count`；若选中片段与上一段全局播放片段相同且池长度 > 1，则改为 `(index + 1) % count`，避免连续重复。惨叫/背身喊叫全局冷却 `2500ms`、同一目标冷却 `8000ms`（`Exposed.lastVoiceMs`）；只有成功创建并播放才更新冷却和“上一段”记录。放下武器喊话成功播放时也会更新 `g_lastVoiceMs` 和 `exposed.lastVoiceMs`（用于避免紧接着叠叫）。概率判定在进入冷却检查前执行。
-- 音频分组开关（`Plugin.cpp` 的 `Audio` 分类）：`soundLightSwitch`、`soundBlindCry`、`soundBackShout`、`soundDropWeapon`，默认均为开启（`1`）。逻辑触发时 `PlaySound`/`Lights_PlaySwitchSound` 先记录回放事件，再检查分组开关；`CreateSound`/`CreateSwitchSound` 在静音时直接返回 true，不创建实体，但冷却与玩法判定保持不变。
-- 回放音频：使用现有 `AddReplayData`（API 3）新增两个独立键，不改动 `era.vlasers`。`era.vlasers.voice`（格式 v1：`u16 version, u32 count`，每条 `i32 timeMs, u8 template(0..8), u32 sourceId`）记录惨叫/背身喊叫/放下武器喊话；`era.vlasers.lightsfx`（格式 v1：`u16 version, u32 count`，每条 `i32 timeMs`）记录灯光开关点击。记录仅在非回放时进行（静音也记录，播放时按当前音频开关决定是否静音）；回放模式下抑制实时创建 mod 音频，改由 `Blind_AudioReplayTick` / `Lights_AudioReplayTick` 按 `GameCommon_m_gameTime` 游标调用 `CreateSound` / `CreateSwitchSound`。游标首次有效帧若时间 >500ms 则跳到当前时间之后（支持跳过/快进不补播历史事件），时间倒退或单帧前进 >5000ms 也直接跳过；`LoadReplay` 重置游标并排序事件，`*_MissionStart` 只清实时记录和游标、保留已加载的回放数据；回放期间 `Blind_SoundTick` 不按实时说话者死亡停止录音回放。旧回放没有这两个键时保持静音。以上回放音频与自动喊话逻辑尚未进行游戏内实测。
-- `Blind_SoundTick` 每帧最多做一次 `EachHuman` 遍历，同时检查全部存活 SoundEmitter 槽位的说话者是否存活；没有存活槽位时直接返回，不会按槽位重复遍历人类列表。SoundEmitter 槽位固定 `kSoundCount = 9`，无堆分配。
+- 放下武器喊话改为逐个队员自动判定（不再掷概率，设置项 `blindDropWeapon` 默认 true；旧 `blindDropWeaponPct > 0` 迁移为开启，0 迁移为关闭）：条件为 `newExposure && isEnemy && !alreadyStunned`（`now >= exposed.lastStunEndMs`）、喊话者必须是实际用灯光照到该敌人的队员且 `hits[i].distance <= 10m`。`hits` 在本帧已通过 `GameCommon_HasClearSight`（`COL_VISION_BLOCK` + `COL_MOVEMENT_BLOCK`）视线检查，因此喊话者必有清晰视线（关闭门/墙后不会喊话）。多灯同时命中同一敌人时按灯光距离从近到远尝试，跳过冷却中/超出 10m 的队员，选第一个可用队员喊话。冷却按队员独立记录（固定 32 槽数组 `g_dropCommands`，按 `trooperId` 查找；32 个以上时才轮换复用）：同一队员 2000ms 冷却，喊话后该队员的 1200ms 覆盖窗口内其新命中的敌人直接返回 `dropWeapon = true`（不重复创建语音）；其他队员不受该冷却和覆盖窗口影响，必须各自满足视线/10m 并各自喊话。命令触发时调用 `PlayDropWeaponVoice` 从 5 条喊话中洗牌袋伪随机选一条，不受普通惨叫/背身喊叫的全局 2500ms 与同目标 8000ms 冷却限制（避免被其他语音挤掉）；`dropWeapon == true` 时本次不再尝试敌人惨叫，否则仍按 `blindShout` 尝试。语音创建失败或静音不改变命令结果（仍返回 true），静音时 `PlaySound` 返回 true 且更新冷却；检测到时间倒退（`now < g_dropCommandClockMs`）或任务开始时清空全部队员状态。
+- 语音片段选择：致盲惨叫池 2 段、背身喊叫池 3 段、放下武器喊话池 5 段（`dk2ml_vlasers_drop_weapon_1..5.wav`，均为单声道 48kHz 16-bit；音频素材以当前仓库文件为准，不要覆盖）。惨叫与背身喊叫：`index = rng() % count`，每个语音池分别记录上一次片段，若选中片段与该池上一段相同且池长度 > 1，则改为 `(index + 1) % count`，避免同一池连续重复。放下武器喊话采用洗牌袋伪随机：`g_dropWeaponBag[5]` 每次用 `BlindRng()` 做 Fisher-Yates 洗牌后依次取完，袋子取空再洗牌，并确保新袋首条不与上一轮末条相同，因此每 5 次喊话恰好覆盖全部 5 条且跨轮不立即重复；任务开始时清空袋子状态。为兼容旧回放，新增的 `dk2ml_vlasers_drop_weapon_3` 追加在 `SoundTemplate` 枚举末尾（索引 9），原有 0..8 索引不变。惨叫/背身喊叫全局冷却 `2500ms`、同一目标冷却 `8000ms`（`Exposed.lastVoiceMs`）；只有成功创建并播放才更新冷却和“上一段”记录。放下武器喊话成功播放时也会更新 `g_lastVoiceMs` 和 `exposed.lastVoiceMs`（用于避免紧接着叠叫）。概率判定在进入冷却检查前执行。
+- 音频分组开关（`Plugin.cpp` 的 `Audio` 分类）：`soundLightSwitch`、`soundBlindCry`、`soundBackShout`、`soundDropWeapon`，默认均为开启（`1`）。逻辑触发时 `PlaySound` 先记录回放事件，再检查分组开关；`CreateSound`/`CreateSwitchSound` 在静音时直接返回 true，不播放，但冷却与玩法判定保持不变。
+- 位置音效（2027-01-02 接入）：新增 `gameplay/PositionalSound.cpp`，通过 PDB 符号 `HashedString` 构造函数 `??0HashedString@@QEAA@PEBD_N@Z`（对象 16 字节，`false` 不复制字符串，仅写入 FNV-1a 哈希）、`SoundManager::IsSoundIDValid` 与 `SoundManager::Play` 播放；`Play` 签名按 PDB 为 `(const HashedString& soundID, uint32_t variantNameId, uint32_t ownerId, const sPlaybackOptions* options, const Vector3* pPos)`，`sPlaybackOptions` 为 32 字节，偏移 +8 为 `fVolumeModifier`（1.0）、+12 为 `fPitchModifier`（1.0）；`variantNameId` 与 `ownerId` 传 0，位置传世界坐标（脚底原点 + 1.5m 头部）。这参考了 FHB_Ballistics 插件当前可用的调用方式。`SoundManager::Play` 解析失败或声音 ID 无效时自动回退到原 `SoundEmitter` 实体路径；旧 `SoundEmitter` 模板仍保留在 `mod/entities/dk2ml_vlasers.xml` 作为兜底。语音按说话者实体 ID 取当前位置；开关音按开灯队员位置播放。由于不再创建 `SoundEmitter`，`Blind_SoundTick` 的位置播放路径不再在说话者死亡时主动停音，原兜底路径仍保留该行为。
+- 回放音频与灯光状态：`era.vlasers.voice` 格式 v1 不变（仍为 `i32 timeMs, u8 template, u32 sourceId`），回放时按 `sourceId` 当前所在位置播放；`era.vlasers.lightsfx` 升级为格式 v2：`u16 version(2), u32 count`，每条 `i32 timeMs, u32 sourceId, u8 state(0关/1常亮/2频闪), u8 mode`，兼容读取 v1（仅 `i32 timeMs` 点击，无来源与状态）。回放时按事件时间更新每名队员的 `g_replayLightStates`，并让 `Lasers.cpp` 的 `UpdatePre` 直接用记录状态决定灯是否亮以及常亮/频闪（不再依赖回放的 `Engagement_Active`），回放中跳过 `Lights_NotifyActive` 与 `Blind_AddLight`，避免回放视觉驱动再次致盲或污染实时记录；`Lights_Show` 仍通过原有激光/灯光渲染路径显示。旧 v1 回放没有状态数据时退回原来的实时交战判定。`era.vlasers` 的 `g_replayAll` 初始值改为 -1，并在 `LoadReplay` 中重置，避免地图加载前或未触发地图加载时把所有开关误判为关闭。回放中 `Units_On` 一律读取回放记录，`Shown`/`LightRequested` 不再用当前全局 `Settings_On` 阻断记录中的开关（同时修正全局模式热键和设置窗口切换不记录回放的问题：统一走 `Units_SetAll`）。回放中 `UpdatePre` 首次执行会写一条 `replay: laser update hook active (light=.. ray=..)` 诊断日志，用于确认回放是否走该渲染 Hook 以及激光组件是否存在。仍未进行游戏内实测。
+- 2027-01-02 实机日志发现 dk2ml 2.1.1 的即时回放时序问题：Save 回调刚把三个键写入回放（日志 `saved ... into last_replay_29.rpl`，最终回放文件内数据块完整可解析），约 30ms 后 Load 回调却对所有数据键（包括 FHB_Ballistics 与原有 `era.vlasers`）传入 NULL/0，并记录 `replay: no plugin data in ...last_replay_29.rpl`；结果是回放时开关不回放、语音与开关音也不重放。插件侧增加兜底：三个 `SaveReplay` 同时在本进程内存保存最近一次数据快照（`Units.cpp` / `BlindVoice.cpp` / `Lights.cpp`），`LoadReplay` 在收到空数据时若距保存/上次兜底使用不超过 5 秒则改用该快照，并在回放期间每帧（`Units_ReplayTick` / `Blind_AudioReplayTick` / `Lights_AudioReplayTick`）刷新时间戳以支持暂停、重进、跳过；一旦 Load 收到有效文件数据则以文件为准并清空兜底。该兜底只覆盖本模组的三个键，其他插件由各自处理。
+- `Blind_SoundTick` 每帧最多做一次 `EachHuman` 遍历，同时检查全部存活 SoundEmitter 槽位的说话者是否存活；没有存活槽位时直接返回，不会按槽位重复遍历人类列表。SoundEmitter 槽位固定 `kSoundCount = 10`，无堆分配。
 - 已停用的 PanicFire 原型（`BlindPanic.cpp` 当前未接线）若恢复，使用 `uniform_real_distribution<float>` 随机：`angle ∈ [0, 2π)`、`distance ∈ [min(panicMin, panicMax), max(panicMin, panicMax)]` 米、`height ∈ [0.3, 1.5]` 米，生成一个随机弹着点。
 
 ### 灯光渲染数值
@@ -274,6 +275,171 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 - 灯光亮度闪烁（确定性，不使用随机数）：`t = gameTimeMs / 1000`，`phase = frac(entityId * 0.6180339887 + 0.61)`，`Wobble(x, phase) = (sin(2π(x + phase)) + 0.5 sin(2π(2.3x + 2.17phase + 0.31)) + 0.25 sin(2π(4.1x + 3.41phase + 0.73))) / 1.75`，`level = 1 + flicker * 0.05 * Wobble(3.0 * t, phase)`；灯光 `colorMultiplier = brightness * level`。
 - 光锥 sprite：`length = min(coneLengthM, lightReachM)`，`length < 0.1m` 隐藏；宽度 `= 1.3 * 2 * length * tan(widthDeg / 2)`；透明度 `alpha = clamp(128 * coneStrength * level, 1, 255)`。
 - 镜头方向光晕：`glowSizeM = 0.3 * glowSize`；光束与相机夹角超过 `glowAngleDeg` 后按 `20°` 做 smoothstep 淡出；`seen = min(GlowSeen * level, 1)`，alpha 和 RGB 都乘以 `seen`。激光粗细、亮度、点大小等样式值直接作为渲染倍率使用，不再额外计算。
+
+## 公式与概率速查
+
+> 本类只记录通用数学公式、判定阈值、概率与随机规则，不绑定具体设置名、对象名或文件名。
+
+### 时间、距离与角度
+
+- 距离衰减因子（满额距离 \(d_0\)，射程 \(R\)，边缘保留比例 \(f_R\)）：
+\[
+f(d)=
+\begin{cases}
+1, & d\le d_0\ \text{或}\ R\le d_0,\\
+1-\min\left(\dfrac{d-d_0}{R-d_0},1\right)(1-f_R), & d>d_0\ \text{且}\ R>d_0.
+\end{cases}
+\]
+默认 \(d_0=2\,\text{m}\)，\(f_R=0.4\)。
+
+- 时长合成：\(t_0=t\cdot f(d)\)；常规施加时长 \(t_a=\max(\lfloor t_0\rfloor,151\,\text{ms})\)（\(t_0\le150\,\text{ms}\) 时跳过；经典模式）。队友护目镜：直射减半 \(t_a'=\max(\lfloor t_a/2\rfloor,151\,\text{ms})\)，余光无效。
+- 余光预算：每 \(0.3\,\text{s}\) 窗口最多施加 \(2\) 次余光，窗口按客户端游戏时间重置。
+- 曝光间隔：\(t_{\text{new}}=(now<lastLit)\ \lor\ (now-lastLit>\Delta_{\text{steady}})\)。
+- 频闪刷新：\(t_{\text{refresh}}=\max(\lfloor t_{\text{boosted}}/2\rfloor,\Delta_{\min})\)；距上次施加未达到该值时只刷新暴露时间，不重复施加眩晕。
+- 朝向阈值：\(c_{\text{face}}=\cos(\operatorname{clamp}(\theta_{\text{face}},1^\circ,180^\circ))\)；水平朝向与指向光源方向的点积 \(\ge c_{\text{face}}\) 视为面向光源。
+- 光锥：半角 \(h=\theta_{\text{width}}/2\)；身体/余光判定使用完整半角 \(h\)；直射眼睛的内锥角为 \(0.6h\)，或眼睛到光束轴线的垂直距离 \(\ell\le r_{\text{eye}}\)。
+
+### 多灯叠加与夹角
+
+- 单盏灯的光束垂直偏离系数：
+\[
+c_{\text{center}}=\frac{1}{1+\ell^2/r^2},\qquad r=\max(r_{\text{eye}},0.05\,\text{m}).
+\]
+- 多灯时长叠加（\(n\) 为实际照到目标的不同光源数，最多记录 \(4\) 个）：
+\[
+m_{\text{stack}}=\operatorname{clamp}\left(1+(n-1)r_s,\ 1,\ 3\right),\qquad r_s=\frac{\text{每多一盏灯的加成百分比}}{100}.
+\]
+默认 \(r_s=0.5\)；关闭叠加时 \(m_{\text{stack}}=1\)。
+- 多方向夹角项：令 \(u_i\) 为目标眼睛到第 \(i\) 个光源的水平单位向量，
+\[
+\operatorname{spread}=1-\frac{\left\lVert\sum_{i=1}^{n}u_i\right\rVert}{n},\quad
+t_c=\operatorname{clamp}\left(\frac{\operatorname{spread}-0.05}{0.35},0,1\right),\quad
+m_{\text{cross}}=1+0.25t_c.
+\]
+同向时 \(1.0\)，约 \(90^\circ\) 时约 \(1.17\)，反向时 \(1.25\)；\(n<2\) 或关闭叠加时 \(m_{\text{cross}}=1\)。
+- 总倍率：标准模式及拟真模式的夜晚/室内为
+\[
+m_{\text{total}}=\min\left(3,\ m_{\text{stack}}\cdot m_{\text{cross}}\right);
+\]
+拟真模式白天露天不使用固定叠加，改用照度求和，取
+\[
+m_{\text{total}}=m_{\text{cross}}.
+\]
+
+### 系数、拟真倍率与照度
+
+- 凝视系数（\(c\) 为水平朝向点积，\(c_{\text{face}}\) 为视野边缘余弦）：
+\[
+g=0.9+0.15\cdot\operatorname{clamp}\left(\frac{c-c_{\text{face}}}{1-c_{\text{face}}},0,1\right).
+\]
+视野边缘 \(0.90\)，正对中心 \(1.05\)。
+- 灯光颜色系数（\(G,B\in[0,255]\) 为灯光预设的绿/蓝通道）：
+\[
+k_c=\frac{0.85+0.09\cdot G/255+0.14\cdot B/255}{1.08}.
+\]
+- 自动聚光：聚光宽度 \(W_f=\operatorname{clamp}(0.5W,10,W)\)，聚光射程 \(R_f=\operatorname{clamp}(1.8R,R,25)\)（单位度/米）；聚光时照度贡献乘数 \(m_f=1.4\)，非聚光为 \(1\)。
+- 暗适应系数：
+\[
+k_d=
+\begin{cases}
+1.15, & \text{启用拟真，新暴露，夜晚或屋顶下，且距上次被照}\ge4000\,\text{ms（或时间倒退）},\\
+1, & \text{其他情况}.
+\end{cases}
+\]
+- 夜间拟真时长：\(t_{\text{real}}=\lfloor t_0\cdot k_c\cdot g\cdot k_d\rfloor\)。
+- 白天屋顶下：\(t_{\text{real}}=\lfloor t_0\cdot0.6\cdot k_c\cdot g\cdot k_d\rfloor\)，不额外做偏离中心衰减。
+- 白天露天（忽略余光）：对每个命中计算归一化照度贡献
+\[
+c_i=\left(\frac{1.8}{d_i}\right)^2 c_{\text{center},i}\cdot k_{c,i}\cdot g_i\cdot m_{f,i},
+\]
+求和并按平方封顶：
+\[
+S=\min\left(1,\sum_i c_i\right),\qquad m_{\text{day}}=0.5S^2,\qquad t_{\text{real}}=\lfloor t_0\cdot m_{\text{day}}\rfloor.
+\]
+若结果 \(\le150\,\text{ms}\) 则跳过；白天露天不走固定多灯叠加。
+- 近距离后像：启用拟真、新暴露、直射、\(d\le2\,\text{m}\) 且 \(t_{\text{real}}>150\,\text{ms}\) 时，额外加 \(250\,\text{ms}\)；同一目标只加一次，之后再进行护目镜减半。
+
+### 开灯延迟
+
+- 能力修正值 \(b\in[-15,15]\)，归一化进度：
+\[
+s=\operatorname{clamp}\left(\frac{15-b}{30},0,1\right),
+\]
+- 延迟毫秒数：
+\[
+\tau=\operatorname{round}\left(M_{\text{slow}}+(M_{\text{fast}}-M_{\text{slow}})s\right).
+\]
+默认 \(M_{\text{slow}}=300\,\text{ms}\)，\(M_{\text{fast}}=80\,\text{ms}\)；军衔进度先截断到 \([0,1]\) 再参与能力加成计算。
+
+### 频闪与频率
+
+- 普通频闪：周期 \(P=\lfloor1000/f\rfloor\)，相位 \((now+id\cdot137)\bmod P<P/2\) 时点亮，占空比 \(50\%\)；\(P<2\,\text{ms}\) 按常亮处理。
+- 随机频闪：每个周期用确定性哈希取均匀值 \(u\in[0,1]\)：
+\[
+h=H(id\cdot2654435761\oplus H(k+1)),\qquad u=\frac{h\mathbin{\&}0xFFFF}{65535},
+\]
+\[
+f=f_{\min}+(f_{\max}-f_{\min})u,\qquad P=\max(\lfloor1000/f\rfloor,2),
+\]
+占空比仍为 \(50\%\)。其中 32 位哈希为
+\[
+H(x):\ x\leftarrow x\oplus(x\gg16),\ x\leftarrow(0x7feb352d\cdot x)\bmod2^{32},\ x\leftarrow x\oplus(x\gg15),
+\]
+\[
+x\leftarrow(0x846ca68b\cdot x)\bmod2^{32},\ x\leftarrow x\oplus(x\gg16).
+\]
+- 自动二选一模式：每次交战开始取一个独立均匀随机位 \(r\mathbin{\&}1\)，两种结果各 \(1/2\)，整场交战保持不变。
+
+### 热量与视觉适应
+
+- 热量状态 \(h\in[0,1]\)，时间步 \(\Delta t=\operatorname{clamp}(now-last,0,1000)\,\text{ms}\)，\(\Delta t_s=\Delta t/1000\)：
+\[
+h\leftarrow\min\left(1,h+\frac{\Delta t_s}{T_h}\right)\quad(\text{频闪}),\qquad
+h\leftarrow\max\left(0,h-\frac{\Delta t_s}{T_c}\right)\quad(\text{非频闪}).
+\]
+\(h\ge1\) 触发过热并强制转常亮；降到 \(h\le0.35\) 解除（滞回）。默认 \(T_h=7\,\text{s}\)、\(T_c=6\,\text{s}\)，从满热降到 \(0.35\) 需 \(0.65T_c=3.9\,\text{s}\)。
+- 视觉适应：连续频闪间隔不超过 \(500\,\text{ms}\) 时累计，连续时间达到 \(T_a\) 后触发；默认 \(T_a=4\,\text{s}\)，恢复窗口 \(T_w=1\,\text{s}\)。适应窗口截止时刻：
+\[
+t_{\text{adapt}}=\max(now,\ t_{\text{stunEnd}})+T_w.
+\]
+在 \(now<t_{\text{adapt}}\) 期间不施加新的眩晕、压制或投降判定，窗口结束后重新计时。
+
+### 概率与随机选择
+
+- 百分比判定：\(p_{\text{eff}}=\min(100,\max(0,\lfloor p\rfloor))/100\)；取均匀整数 \(r\in\{0,\ldots,99\}\)，\(r<\lfloor p\rfloor\) 时成功（\(p\le0\) 恒失败，\(p\ge100\) 恒成功）。
+- 关键概率：
+  - 直射眼睛触发压制：\(p=0.50\)；余光：\(0\)；队友：\(1\)。
+  - 致盲喊叫：\(p=0.25\)。
+  - 背身惊动喊叫：\(p=0.45\)。
+  - 普通目标致盲投降：\(p=\min(1,\ p_0\cdot m)\)，未被喊话覆盖时 \(m=1\)，被覆盖时 \(m=2\)；默认 \(p_0=0.04\)，即 \(0.04\) 或 \(0.08\)。
+  - 致盲后退避：\(p=0.20\)。
+  - 自动模式二选一：各 \(0.5\)。
+- 语音随机：
+  - 小语音池：\(i=\lfloor U\cdot n\rfloor\)，\(U\sim\mathrm{Uniform}[0,1)\)；若 \(i\) 与上一段相同且 \(n>1\)，改为 \((i+1)\bmod n\)。
+  - 洗牌袋：每轮对 \(n=5\) 个片段做均匀随机排列（Fisher–Yates），一轮内每个片段恰出现一次；若新一轮首条与上一轮末条相同，交换首两个位置。
+- 已停用的随机散布原型（仅记录公式）：角度 \(U[0,2\pi)\)，距离 \(U[\min,\max]\)，高度 \(U[0.3,1.5]\,\text{m}\)。
+
+### 时间窗与几何阈值
+
+- 附近开火触发：最近 \(250\,\text{ms}\) 内、半径 \(12\,\text{m}\)（可调范围 \(4\sim30\,\text{m}\)）、开火方向全角 \(90^\circ\)（半角 \(45^\circ\)）且视线无遮挡；每名队员视线复查间隔上限 \(50\,\text{ms}\)。
+- 瞄准触发：前方 \(25\,\text{m}\)、水平方向 \(\pm10^\circ\)、视线视角 \(20^\circ\)、眼高 \(1.8\,\text{m}\)；保持时间 \(T_{\text{settle}}\)、\(T_{\text{hold}}\)。
+- 距离/角度扫描节拍：瞄准扫描 \(100\,\text{ms}\)，自动聚光 \(200\,\text{ms}\)，各实体按 ID 错开相位。
+- 视线判定：视觉遮挡与移动遮挡两次射线检查均通过才算无遮挡；第二项绑定缺失时退化为单次视觉检查。
+
+### 灯光渲染
+
+- 亮度闪烁：时间 \(t=now/1000\)，相位 \(\phi=\operatorname{frac}(id\cdot0.6180339887+0.61)\)，
+\[
+W(x,\phi)=\frac{\sin(2\pi(x+\phi))+0.5\sin(2\pi(2.3x+2.17\phi+0.31))+0.25\sin(2\pi(4.1x+3.41\phi+0.73))}{1.75},
+\]
+\[
+L=1+f\cdot0.05\cdot W(3t,\phi).
+\]
+- 光锥：长度 \(L_c=\min(\ell_c,R)\)，\(L_c<0.1\,\text{m}\) 隐藏；底部宽度 \(=2.6L_c\tan(\theta/2)\)；透明度
+\[
+\alpha=\operatorname{clamp}(128\cdot s\cdot L,\ 1,\ 255).
+\]
+- 镜头方向光晕：尺寸 \(=0.3g\)；夹角超过阈值后按 \(20^\circ\) 做 smoothstep 淡出，可见度 \(=\min(\text{seen}\cdot L,1)\)，并同时乘到透明度和 RGB。
 
 ## 已知未解决与踩坑
 

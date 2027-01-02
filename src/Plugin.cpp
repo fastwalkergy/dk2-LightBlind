@@ -300,6 +300,9 @@ void LoadSettings()
         if (ReadInt(L"blindProbabilityV2", 0) == 0 && std::fabs(s.blindAiSurrenderPct - 2.0f) < 0.01f) {
             s.blindAiSurrenderPct = 8.0f;
         }
+        if (ReadInt(L"blindProbabilityV3", 0) == 0 && std::fabs(s.blindAiSurrenderPct - 8.0f) < 0.01f) {
+            s.blindAiSurrenderPct = 4.0f;
+        }
         s.blindRetreatPct = ReadFloat(L"blindRetreatPct", s.blindRetreatPct, kRetreatPctRange);
         s.blindRetreatS = ReadFloat(L"blindRetreatS", s.blindRetreatS, kRetreatRange);
         s.blindStackPct = ReadFloat(L"blindStackPct", s.blindStackPct, kBlindStackRange);
@@ -633,9 +636,10 @@ void AddOptions()
               "per new exposure; global cooldown 2.5 s, 8 s per enemy; 0 = silent",
               &g_settings.blindShout, kShoutRange.min, kShoutRange.max, "%.0f %%");
     AddOption(DK2ML_OPTION_BOOL, "Drop weapon shout",
-              "The flashing trooper automatically shouts 'Drop your weapon!' on a new light hit on an enemy within 10 "
-              "m; one shout covers new hits for 1.5 s, and the team waits 5 s between shouts. Direct or glance, skips "
-              "surrendered or already stunned enemies; triples that enemy's surrender chance. Off: no command",
+              "The flashing trooper automatically shouts 'Drop your weapon!' when their light hits an enemy within 10 "
+              "m with clear line of sight; the same trooper waits 2 s between shouts and one shout covers their new "
+              "hits for 1.2 s. Direct or glance, skips surrendered or already stunned enemies; doubles that enemy's "
+              "surrender chance. Off: no command",
               &g_settings.blindDropWeapon);
     AddOption(DK2ML_OPTION_FLOAT, "Back-alert shout chance",
               "Percent chance that an enemy newly alerted by a light on its turned back plays a shout (one of three "
@@ -643,7 +647,7 @@ void AddOptions()
               &g_settings.blindBackShout, kShoutRange.min, kShoutRange.max, "%.0f %%");
     AddOption(DK2ML_OPTION_FLOAT, "AI surrender on blind chance",
               "Percent chance that a regular enemy dazzled on a new exposure gives up at once and becomes arrestable; "
-              "a Drop your weapon shout uses 3x this chance; 0 = off. Arrest targets (HVT) always surrender "
+              "a Drop your weapon shout uses 2x this chance; 0 = off. Arrest targets (HVT) always surrender "
               "when dazzled",
               &g_settings.blindAiSurrenderPct, kAiSurrenderRange.min, kAiSurrenderRange.max, "%.0f %%");
     AddOption(DK2ML_OPTION_FLOAT, "Retreat after blind chance",
@@ -759,8 +763,8 @@ void Toggle(int key, bool light)
             Units_ToggleSelected(light);
         }
     } else {
-        bool& on = Settings_On(Units_KindInView(light));
-        on = !on;
+        Kind kind = Units_KindInView(light);
+        Units_SetAll(kind, !Settings_On(kind));
     }
 }
 
@@ -768,6 +772,7 @@ void OnFrame(const DK2ML_Event*, void*)
 {
     Blind_FlushFrame();
     Blind_RetreatFrame();
+    Units_ReplayTick();
     Blind_AudioReplayTick();
     Lights_AudioReplayTick();
     Blind_SoundTick();
@@ -881,6 +886,7 @@ void Settings_Save()
     out.Int(L"soundBackShout", s.soundBackShout);
     out.Int(L"soundDropWeapon", s.soundDropWeapon);
     out.Int(L"blindProbabilityV2", 1);
+    out.Int(L"blindProbabilityV3", 1);
     SaveBehaviors(out, L"visible", s.visibleBehaviors);
     SaveBehaviors(out, L"nvg", s.nvgBehaviors);
     out.Int(L"behaviorsAtStart", s.behaviorsAtStart);

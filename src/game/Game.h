@@ -51,6 +51,10 @@ bool GameCommon_HasClearSight(const Vector3* eye, const Vector3* dir, float fovD
 extern dk2ml::Fn<void(void* light)> Light_Client_Init;
 // a runtime SoundEmitter template (the weapon light's switch click); CreateRuntimeEntity doesn't call Init
 extern dk2ml::Fn<void(void*)> SoundEmitter_Client_Init;
+// one-shot positional playback from the game's sound library
+extern dk2ml::Fn<void(void*, const char*, bool)> HashedString_Ctor;
+extern dk2ml::Fn<bool(const void*)> SoundManager_IsSoundIDValid;
+extern dk2ml::Fn<unsigned int(const void*, unsigned int, unsigned int, const void*, const Vector3*)> SoundManager_Play;
 
 // --- globals (dereference: null while the object doesn't exist) ---
 extern dk2ml::Global<void*> g_pGameCommon;
