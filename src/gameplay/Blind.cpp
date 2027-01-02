@@ -61,37 +61,9 @@ BlindLightSource g_frameLights[kMaxBlindLights];
 int g_frameLightCount = 0;
 
 // Counts the lights dazzling the same human in this frame; the array is fixed and tiny (no allocation).
-// At most 4 sources are kept: an extra source replaces the oldest slot.
 int RecordLightHit(Exposed& exposed, uint32_t trooperId, int now)
 {
-    int slot = -1;
-    int oldest = 0;
-    for (int i = 0; i < static_cast<int>(std::size(exposed.lights)); ++i) {
-        Exposed::LightHit& hit = exposed.lights[i];
-        if (hit.trooperId == trooperId) {
-            hit.ms = now;
-            slot = i;
-        }
-        if (hit.trooperId == 0 || now < hit.ms || now - hit.ms > 2) {
-            if (slot < 0) {
-                slot = i;
-            }
-        } else if (hit.ms < exposed.lights[oldest].ms) {
-            oldest = i;
-        }
-    }
-    if (slot < 0) {
-        // All slots are fresh: replace the oldest source.
-        slot = oldest;
-    }
-    exposed.lights[slot] = {trooperId, now};
-    int active = 0;
-    for (const Exposed::LightHit& hit : exposed.lights) {
-        if (hit.trooperId != 0 && now >= hit.ms && now - hit.ms <= 2) {
-            ++active;
-        }
-    }
-    return active;
+    return ::RecordLightHit(exposed.lights, kLightHitSlots, trooperId, now);
 }
 
 float GlanceFactor()
@@ -417,6 +389,7 @@ void Blind_FlushFrame()
             exposed.lastStrobeMs = -1000000;
             exposed.lastStunEndMs = -1000000;
             exposed.adaptUntilMs = -1000000;
+            ClearLightHits(exposed.lights);
         }
         const bool useCachedLos =
             !newExposure && now >= exposed.lastLosCheckMs && now - exposed.lastLosCheckMs < losRecheckMs;
@@ -593,9 +566,8 @@ void Blind_FlushFrame()
         for (int i = 0; i < hitCount; ++i) {
             activeLights = RecordLightHit(exposed, lights[hits[i].lightIndex].trooperId, now);
         }
-        const float baseStack = std::clamp(1.0f + static_cast<float>(activeLights - 1) * stackPct / 100.0f, 1.0f, 3.0f);
         const float stackMul =
-            realisticDay && !underRoof ? crossfireMul : std::min(3.0f, baseStack * crossfireMul);
+            LightStackMultiplier(activeLights, stackPct, crossfireMul, realisticDay && !underRoof);
         const int boostedMs = static_cast<int>(hits[best].appliedMs * stackMul);
         const int appliedRefreshMs = std::max(boostedMs / 2, minIntervalMs);
         const bool inRefresh = anyStrobe && now >= exposed.lastStunMs && now - exposed.lastStunMs < appliedRefreshMs;

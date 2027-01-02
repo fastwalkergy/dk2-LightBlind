@@ -610,9 +610,20 @@ void Lights_UpdateOverheat(void* human, bool overheated)
         piece = {game::Entity_Common_m_id(entity), entity};
     }
     const game::Vector3& origin = game::Entity_Common_m_origin(human);
+    const game::Vector3& camera = *game::RenderObject2D_s_billboardCameraOrigin;
     game::Vector3 at{origin.x, origin.y + kOverheatIconHeightM, origin.z};
-    game::Matrix3 rotation = Facing({0.0f, 0.0f, 1.0f});
+    game::Vector3 toCamera = Normalized({camera.x - at.x, camera.y - at.y, camera.z - at.z});
+    if (IsZero(toCamera)) {
+        toCamera = {0.0f, 0.0f, 1.0f};
+    }
+    game::Vector3 right = Normalized(Cross({0.0f, 1.0f, 0.0f}, toCamera));
+    if (IsZero(right)) {
+        right = {1.0f, 0.0f, 0.0f};
+    }
+    const game::Vector3 down = Normalized(Cross(right, toCamera));
+    game::Matrix3 rotation = game::FromAxes(right, toCamera, down);
     game::Entity_Common_SetTransform(entity, &at, &rotation, game::Entity_Common_m_scale(entity));
+    SetSpriteSize(entity, kOverheatIconSizeM, kOverheatIconSizeM);
     SetSpriteColor(entity, 0xFFFFFFFFu);
 }
 

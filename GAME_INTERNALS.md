@@ -121,7 +121,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 常亮灯只在直射眼睛时致盲一次；频闪灯在直射之外，若身体在完整光锥内且处于视野中，则按余光处理（默认 50% 时长，每 0.3 秒窗口最多 2 个目标）。
 - 距离衰减：2m 内满时长，灯光射程边缘剩默认 40%。
 - 拟真算法：`blindAlgorithm` 默认 `kBlindRealistic`（1，拟真），`0` 为 `kBlindClassic`（经典）；旧配置键 `blindRealistic` 仅在新键缺失时用于迁移。经典使用标准公式；拟真白天先按 `Roof_Client::IsPointUnderAnyRoof(eye, true)` 判断目标头顶是否有屋顶：屋顶下乘 `0.6`，露天忽略余光并按多灯照度相加、距离、自动聚光、偏离中心衰减；另包含暗适应首次闪光、近距离首次直眼后像、中心凝视、灯光颜色加成。详见下文“拟真致盲算法（昼夜 + 室内外）”。
-- 多灯叠加：同一帧/2ms 内同一目标被多个不同队友的灯照到，每多一盏额外 +50%，最高 3 倍；最多记录 4 个来源。`blindStackPct > 0` 时，多灯夹角夹击加成在标准与拟真模式下都生效（最高 +25%，仍封顶 3 倍）；`blindStackPct = 0` 时关闭夹角加成。拟真模式的白天露天由照度相加取代固定 +50% 叠加。
+- 多灯叠加：同一帧/2ms 内同一目标被多个不同队友的灯照到，每多一盏额外 +50%，最高 3 倍；最多记录 4 个来源。`blindStackPct > 0` 时，多灯夹角夹击加成在标准与拟真模式下都生效（最高 +25%，仍封顶 3 倍）；`blindStackPct = 0` 时关闭夹角加成。拟真模式的白天露天由照度相加取代固定 +50% 叠加。时间回退（回放/暂停跳转）时清空目标的来源记录，避免旧时间戳来源复活；来源记录与倍率计算在 `src/gameplay/LightHitTracker.h`，离线单测 `tests/LightHitTrackerTests.cpp` 覆盖同帧多灯、同队员重复、快速交替、时间回退、来源上限与倍率封顶。
 - 状态施加：
   - 所有命中目标都吃 `CmdStun`。
   - 敌人被余光命中不调用 `CmdPinned`；被直射眼睛时约 50% 概率调用 `CmdPinned`，其余只吃眩晕，眩晕结束后交给原版 AI 恢复行动。队友仍保持原有始终 pinned 逻辑。
@@ -182,7 +182,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 - `src/lasers/StrobeHeat.cpp` 用固定 32 条数组按 `Human_Client*` 保存热量状态，不分配内存，不新增 PDB 或 Hook；数组满时 fail-open（该队员不限制频闪并写一条 DebugLog）。
 - 只有战术灯在实际逻辑频闪（`lightRequested && lightReady && engaging && behaviors.onLight && Guns_HasLight && IsStrobeMode(mode)`）时累积热量；常亮、关灯、只开激光、开灯延迟阶段和暂停（`dt = 0`）不累积。过热时 `Lasers.cpp::UpdatePre` 只把**灯光**模式降为 `kBehaviorSteady`，激光仍保留原模式；状态位 `kLightOverheated = 256` 供 HUD 标志使用。
 - 过热限制在任务开始和实体销毁时清理；切换设置关闭时清空全部热量状态；`blind` 以外日志前缀 `strobe heat:`（仅在列表满时 DebugLog）。
-- `Lights_UpdateOverheat` 在 `UpdatePost` 中按队员更新独立运行时实体 `dk2ml_vlasers_overheat`（`mod/entities/dk2ml_vlasers.xml`，贴图 `mod/textures/hud/dk2ml_vlasers_overheat.dds`，由 `tools/make_overheat_icon.ps1` 生成）：billboard、`disableDepthTest="true"`、位置为角色 origin 上方约 2.05m、大小约 0.28m；过热开始显示，恢复阈值以下设色为 0 并标记删除；模板创建失败只记录一次错误，不影响灯光和热量限制。
+- `Lights_UpdateOverheat` 在 `UpdatePost` 中按队员更新独立运行时实体 `dk2ml_vlasers_overheat`（`mod/entities/dk2ml_vlasers.xml`，贴图 `mod/textures/hud/dk2ml_vlasers_overheat.dds`，由 `tools/make_overheat_icon.ps1` 生成）：每帧用相机位置手动构造朝向相机的正交矩阵（避免世界实体的 billboard 透视压扁），使用普通混合并关闭光照/SSAO/阴影，位置为角色 origin 上方约 2.05m、大小约 0.28m；过热开始显示，恢复阈值以下设色为 0 并标记删除；模板创建失败只记录一次错误，不影响灯光和热量限制。
 
 ## 人物右键轮盘按钮兼容
 

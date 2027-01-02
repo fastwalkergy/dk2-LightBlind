@@ -45,3 +45,6 @@ add_custom_target(build_time ALL
     COMMAND ${CMAKE_COMMAND} -DOUT=${BUILD_TIME_HEADER} -P ${CMAKE_SOURCE_DIR}/cmake/BuildTime.cmake
     BYPRODUCTS ${BUILD_TIME_HEADER})
 add_dependencies(${PROJECT_NAME} build_time)
+
+add_executable(light_hit_tests tests/LightHitTrackerTests.cpp)
+target_include_directories(light_hit_tests PRIVATE src)

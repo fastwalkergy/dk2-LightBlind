@@ -21,7 +21,7 @@
 	<!-- overheat warning marker shown above a strobed-out trooper -->
 	<Entity name="dk2ml_vlasers_overheat" type="Light" editorAutoHeight="false" initialHeight="2" hideInEditor="true">
 		<PhysicalParams solid="false"/>
-		<RenderObject2D texture="data/textures/hud/dk2ml_vlasers_overheat.dds" blendMode="add_masked" color="ffffff" sizeX="0.28" sizeY="0.28" disableDepthTest="true" billboard="true"/>
+		<RenderObject2D texture="data/textures/hud/dk2ml_vlasers_overheat.dds" blendMode="normal" color="ffffff" sizeX="0.28" sizeY="0.28" disableLighting="true" skipSSAO="true" skipGOSSAO="true" skipCastShadows="true" disableDepthTest="true"/>
 		<Light type="Point" colorMultiplier="0" radiusMeters="0.05"/>
 	</Entity>
 

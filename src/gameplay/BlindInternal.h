@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "Lasers.h"
+#include "gameplay/LightHitTracker.h"
 
 constexpr float kPi = 3.14159265f;
 constexpr int kMinStunMs = 150;      // CmdStun does something else for durations <= 150
@@ -28,11 +29,7 @@ struct Exposed {
     float roofZ = 0.0f;
     bool roofKnown = false;
     bool underRoof = false;
-    struct LightHit {
-        uint32_t trooperId = 0;
-        int ms = -1000000;
-    };
-    LightHit lights[4]; // lights currently dazzling this human (same-frame sources, for stacking)
+    LightHit lights[kLightHitSlots]; // lights currently dazzling this human (same-frame sources, for stacking)
 };
 
 // Shared state, owned by Blind.cpp.

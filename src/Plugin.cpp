@@ -984,7 +984,7 @@ Behaviors& Settings_Behaviors(bool nvgView)
 
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
 {
-    if (api->structSize < offsetof(DK2ML_API, AddMenuButton)) {
+    if (!api || api->structSize < offsetof(DK2ML_API, AddMenuButton)) {
         return 1; // older than API 1
     }
 
