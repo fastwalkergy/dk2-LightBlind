@@ -4,11 +4,16 @@
 #include <algorithm>
 #include <cstdint>
 
-#include "BlindGame.h"
-#include "BlindInternal.h"
+#include "BlindModules.h"
 #include "BlindSurrenderHold.h"
+#include "gameplay/blind/adapter/BlindGame.h"
+#include "gameplay/blind/rule/BlindRules.h"
 #include "Lasers.h"
 #include "game/Game.h"
+
+namespace blind::effect {
+
+using blind::adapter::BlindGame;
 
 namespace {
 
@@ -64,7 +69,7 @@ bool SurrenderTarget(void* serverHuman, void* clientHuman, uint32_t id, bool arr
 
 } // namespace
 
-bool Blind_SurrenderInit(const DK2ML_API* api)
+bool SurrenderInit(const DK2ML_API* api)
 {
     if (!BlindGame::Human_Server_Die.Resolved()) {
         return false;
@@ -73,18 +78,20 @@ bool Blind_SurrenderInit(const DK2ML_API* api)
     return g_surrenderHookReady;
 }
 
-void Blind_SurrenderAfterDazzle(void* enemy, void* serverHuman, uint32_t id, bool newExposure, bool dropWeapon)
+void SurrenderAfterDazzle(void* enemy, void* serverHuman, uint32_t id, bool newExposure, bool dropWeapon)
 {
     if (!g_surrenderHookReady || !BlindGame::CanSurrender()) {
         return;
     }
     if (IsArrestTarget(enemy)) {
+        DebugLog("blind: arrest target %u surrender triggered by dazzle (newExposure=%d)", id, newExposure ? 1 : 0);
         SurrenderTarget(serverHuman, enemy, id, true); // arrest targets always give up after a dazzle
     } else if (newExposure) {
-        const float chance = std::clamp(g_settings.blindAiSurrenderPct * (dropWeapon ? kDropWeaponSurrenderMul : 1.0f),
-                                        0.0f, 100.0f);
-        if (BlindRollChance(chance)) {
+        const float chance = blind::rule::SurrenderChance(g_settings.blindAiSurrenderPct, dropWeapon);
+        if (RollChance(chance)) {
             SurrenderTarget(serverHuman, enemy, id, false); // regular AI: rolled once per new exposure
         }
     }
 }
+
+} // namespace blind::effect

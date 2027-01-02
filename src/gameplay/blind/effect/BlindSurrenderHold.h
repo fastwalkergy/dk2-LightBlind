@@ -6,6 +6,8 @@
 
 #include <cstdint>
 
+namespace blind::effect {
+
 class SurrenderHold {
   public:
     // Switches the human's BrainNPC to the passive Hostage behavior. Returns false (and logs once) if a binding is
@@ -16,4 +18,6 @@ class SurrenderHold {
 extern SurrenderHold g_surrenderHold;
 
 // Looks up a behavior definition by name in AI::g_behaviors. Requires BlindGame::CanSwitchBehavior().
-void* Blind_FindBehavior(const char* wanted);
+void* FindBehavior(const char* wanted);
+
+} // namespace blind::effect

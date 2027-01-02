@@ -4,10 +4,14 @@
 #include <cmath>
 #include <cstdint>
 
-#include "BlindGame.h"
-#include "BlindInternal.h"
+#include "BlindModules.h"
+#include "gameplay/blind/adapter/BlindGame.h"
 #include "Lasers.h"
 #include "game/Game.h"
+
+namespace blind::effect {
+
+using blind::adapter::BlindGame;
 
 namespace {
 
@@ -31,9 +35,15 @@ constexpr int kEventEquip = 7;       // AI::eEventSubtype::ST_EQUIPMENT
 
 } // namespace
 
-void Blind_AlertBack(void* server, uint32_t trooperId, void* enemy, const game::Vector3& from,
-                     const game::Vector3& direction, float halfWidthCos, float range, bool eyeHit, int now)
+void AlertBack(void* server, const model::BackAlertRequest& request, int now, int& lastBackMs, int& lastVoiceMs)
 {
+    const uint32_t trooperId = request.trooperId;
+    void* enemy = request.enemy;
+    const model::Vec3& from = request.from;
+    const model::Vec3& direction = request.direction;
+    const float halfWidthCos = request.halfWidthCos;
+    const float range = request.rangeM;
+    const bool eyeHit = request.eyeHit;
     if (!BlindGame::CanAlertBack()) {
         return;
     }
@@ -48,15 +58,15 @@ void Blind_AlertBack(void* server, uint32_t trooperId, void* enemy, const game::
         return; // the beam doesn't cover the body
     }
     const uint32_t id = game::Entity_Common_m_id(enemy);
-    Exposed& exposed = g_exposed[id];
     const int gapMs = static_cast<int>(std::clamp(g_settings.blindSteadyGapS, 0.0f, 10.0f) * 1000.0f);
-    const bool newExposure = now < exposed.lastBackMs || now - exposed.lastBackMs > gapMs;
+    const bool newExposure = now < lastBackMs || now - lastBackMs > gapMs;
     if (!newExposure) {
         return;
     }
     game::Vector3 toBodyDir{toBody.x / bodyLength, toBody.y / bodyLength, toBody.z / bodyLength};
     uint32_t visionBlock = static_cast<uint32_t>(game::COL_VISION_BLOCK.Get());
-    if (!game::GameCommon_HasClearSight(&from, &toBodyDir, kLosFovDeg, enemy, visionBlock)) {
+    const game::Vector3 fromGame{from.x, from.y, from.z};
+    if (!game::GameCommon_HasClearSight(&fromGame, &toBodyDir, blind::model::kLosFovDeg, enemy, visionBlock)) {
         return;
     }
     void* serverHuman = BlindGame::GetEntityHuman(server, id);
@@ -69,13 +79,15 @@ void Blind_AlertBack(void* server, uint32_t trooperId, void* enemy, const game::
     event.subType = kEventEquip;
     event.emitterId = trooperId;
     event.emitter = BlindGame::GetEntityHuman(server, trooperId);
-    event.location = from;
+    event.location = fromGame;
     BlindGame::BrainAddEvent(brain, &event);
     // Only a delivered alert counts as exposure: a blocked attempt is retried next frame instead of hiding the enemy
     // from the alert for the whole steady gap.
-    exposed.lastBackMs = now;
-    const bool shouted = BlindRollChance(g_settings.blindBackShout) &&
-                         Blind_PlayVoice(BlindVoicePool::BackShouts, exposed, now, id);
+    lastBackMs = now;
+    const bool shouted = RollChance(g_settings.blindBackShout) &&
+                         PlayVoice(BlindVoicePool::BackShouts, lastVoiceMs, now, id);
     DebugLog("blind: enemy %u alerted from behind by trooper %u%s", id, trooperId,
                    shouted ? ", shouted" : "");
 }
+
+} // namespace blind::effect

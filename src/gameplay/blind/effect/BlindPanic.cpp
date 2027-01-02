@@ -8,10 +8,16 @@
 #include <cstdint>
 #include <random>
 
-#include "BlindGame.h"
-#include "BlindInternal.h"
+#include "BlindModules.h"
+#include "gameplay/blind/adapter/BlindGame.h"
 #include "Lasers.h"
 #include "game/Game.h"
+
+namespace blind::effect {
+
+using blind::adapter::BlindGame;
+
+constexpr float kPi = 3.14159265f;
 
 namespace {
 
@@ -29,8 +35,8 @@ bool HasGun(void* enemy)
 // Fires the enemy's gun once toward a random point with Firearm::Fire (the call AI::Human_TryShootingFirearm makes
 // to loose one round): the shot does the damage, the muzzle flash and the loud gunshot AI event. Returns false when
 // the gun isn't ready to shoot (holstered, reloading, firing, empty...) or when the PDB names are incomplete.
-bool Blind_PanicFire(void* enemy, void* serverHuman, const game::Vector3& origin, const game::Vector3& eye,
-                     uint32_t id)
+bool PanicFire(void* enemy, void* serverHuman, const game::Vector3& origin, const game::Vector3& eye,
+               uint32_t id)
 {
     if (!serverHuman || !enemy || !HasGun(enemy) || !BlindGame::CanPanicFire()) {
         return false;
@@ -66,9 +72,9 @@ bool Blind_PanicFire(void* enemy, void* serverHuman, const game::Vector3& origin
     const float panicMaxM = std::max(g_settings.blindPanicMinM, g_settings.blindPanicMaxM);
     std::uniform_real_distribution<float> distance(panicMinM, panicMaxM);
     std::uniform_real_distribution<float> height(0.3f, 1.5f);
-    const float a = angle(BlindRng());
-    const float d = distance(BlindRng());
-    game::Vector3 point{origin.x + std::cos(a) * d, origin.y + height(BlindRng()), origin.z + std::sin(a) * d};
+    const float a = angle(Rng());
+    const float d = distance(Rng());
+    game::Vector3 point{origin.x + std::cos(a) * d, origin.y + height(Rng()), origin.z + std::sin(a) * d};
 
     game::Vector3 to{point.x - eye.x, point.y - eye.y, point.z - eye.z};
     const float targetDist = std::sqrt(to.x * to.x + to.z * to.z); // the game passes the 2D distance
@@ -90,3 +96,5 @@ bool Blind_PanicFire(void* enemy, void* serverHuman, const game::Vector3& origin
     }
     return true;
 }
+
+} // namespace blind::effect

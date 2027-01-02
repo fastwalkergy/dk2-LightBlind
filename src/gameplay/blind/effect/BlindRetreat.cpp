@@ -2,11 +2,15 @@
 
 #include <algorithm>
 
-#include "BlindGame.h"
-#include "BlindInternal.h"
+#include "BlindModules.h"
 #include "BlindSurrenderHold.h"
+#include "gameplay/blind/adapter/BlindGame.h"
 #include "Lasers.h"
 #include "game/Game.h"
+
+namespace blind::effect {
+
+using blind::adapter::BlindGame;
 
 namespace {
 
@@ -50,7 +54,7 @@ void* FleeBehavior()
         }
         return nullptr;
     }
-    g_fleeBehavior = Blind_FindBehavior("Civilian Combat");
+    g_fleeBehavior = FindBehavior("Civilian Combat");
     if (!g_fleeBehavior && !g_loggedBehaviorMissing) {
         g_loggedBehaviorMissing = true;
         game::api->Log("blind: Civilian Combat behavior not found; dazzle retreat disabled");
@@ -76,7 +80,7 @@ void RemoveAt(int index)
 
 } // namespace
 
-bool Blind_RetreatAfterDazzle(void* serverHuman, uint32_t id, bool newExposure, int stunMs, int now)
+bool RetreatAfterDazzle(void* serverHuman, uint32_t id, bool newExposure, int stunMs, int now)
 {
     if (!serverHuman) {
         return false;
@@ -121,7 +125,7 @@ bool Blind_RetreatAfterDazzle(void* serverHuman, uint32_t id, bool newExposure, 
     if (!newExposure) {
         return false;
     }
-    if (!BlindRollChance(g_settings.blindRetreatPct)) {
+    if (!RollChance(g_settings.blindRetreatPct)) {
         return false;
     }
     if (g_retreatCount >= kMaxRetreats) {
@@ -148,7 +152,7 @@ bool Blind_RetreatAfterDazzle(void* serverHuman, uint32_t id, bool newExposure, 
     return true;
 }
 
-void Blind_RetreatFrame()
+void RetreatFrame()
 {
     if (g_retreatCount == 0) {
         return;
@@ -184,7 +188,7 @@ void Blind_RetreatFrame()
     }
 }
 
-void Blind_RetreatForget(uint32_t id)
+void RetreatForget(uint32_t id)
 {
     int index = FindState(id);
     if (index >= 0) {
@@ -192,9 +196,11 @@ void Blind_RetreatForget(uint32_t id)
     }
 }
 
-void Blind_RetreatMissionStart()
+void RetreatMissionStart()
 {
     g_retreatCount = 0;
     g_fleeBehavior = nullptr;
     g_fleeLookupTried = false;
 }
+
+} // namespace blind::effect

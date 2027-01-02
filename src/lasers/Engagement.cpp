@@ -158,6 +158,7 @@ struct Aim {
     int checkedMs = -1000000;
     uint32_t candidateCount = 0;
     float nearestDistanceM = 0.0f;
+    bool focusActive = false;
 };
 
 struct AimSnapshot {
@@ -365,12 +366,14 @@ void RefreshAimSnapshot(void* human, int now, int intervalMs)
         found->second.checkedMs = now - staggerMs;
         found->second.candidateCount = snapshot.candidateCount;
         found->second.nearestDistanceM = 0.0f;
+        found->second.focusActive = false;
         return;
     }
     if (found->second.enemy != snapshot.enemy || now < found->second.since) {
         found->second.enemy = snapshot.enemy;
         found->second.since = now;
         found->second.checkedMs = now - staggerMs;
+        found->second.focusActive = false;
     } else {
         found->second.checkedMs = now;
     }
@@ -480,15 +483,31 @@ bool Engagement_Active(void* human, const Behaviors& behaviors)
 bool Engagement_FocusActive(void* human, bool lightOn, int nowMs)
 {
     if (!lightOn || !g_settings.lightAutoFocus) {
+        auto found = g_aims.find(human);
+        if (found != g_aims.end()) {
+            found->second.focusActive = false;
+        }
         return false;
     }
     RefreshAimSnapshot(human, nowMs, kFocusCheckMs);
     auto found = g_aims.find(human);
     if (found == g_aims.end() || found->second.enemy == 0) {
+        if (found != g_aims.end()) {
+            found->second.focusActive = false;
+        }
         return false;
     }
     const float threshold = std::clamp(g_settings.lightFocusDistanceM, kFocusDistanceRange.min, kFocusDistanceRange.max);
-    return found->second.nearestDistanceM >= threshold;
+    constexpr float kFocusReleaseMarginM = 1.0f;
+    const float distance = found->second.nearestDistanceM;
+    if (found->second.focusActive) {
+        if (distance < std::max(0.0f, threshold - kFocusReleaseMarginM)) {
+            found->second.focusActive = false;
+        }
+    } else if (distance >= threshold) {
+        found->second.focusActive = true;
+    }
+    return found->second.focusActive;
 }
 
 bool Engagement_StrobeOn(void* human, float strobeHz)

@@ -23,7 +23,7 @@ llvm-pdbutil dump -publics '<游戏安装目录>\DoorKickers2.pdb' |
     Select-String -Pattern '关键词'
 ```
 
-代码中共享的游戏绑定集中在 `src\game\Game.h`；致盲专用绑定在 `src\gameplay\BlindGame.h`；开灯延迟绑定在 `src\lasers\LightDelay.cpp`。所有游戏符号都按 PDB 名称解析并使用 `dk2ml::Optional`，不写死偏移量。
+代码中共享的游戏绑定集中在 `src\game\Game.h`；致盲专用绑定在 `src\gameplay\blind\adapter\BlindGame.h`；开灯延迟绑定在 `src\lasers\LightDelay.cpp`。致盲模块位于 `src\gameplay\blind\`，按 `model/rule/state/runtime/effect/adapter/util` 分层，对外入口为 `BlindEntry.cpp`。所有游戏符号都按 PDB 名称解析并使用 `dk2ml::Optional`，不写死偏移量。
 
 ## 已确认的 PDB 接口
 
@@ -106,7 +106,7 @@ struct AwarenessEvent {
 4. 调用 `CmdQueueSurrender(true)`，同时设置服务端 `m_isSurrendered = true` 并镜像到客户端。
 5. 不直接写 `m_isArrested`；原版逮捕要求目标已投降且 `!m_isArrested`（并检查 `m_isControlable` 等原版条件）。
 
-HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通敌人每次新暴露默认 4% 概率投降，若本次被实际照到它的队员的“Drop your weapon!”喊话覆盖则按 2 倍（默认 8%）判定。
+HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通敌人每次新暴露默认 4% 概率投降，若本次被实际照到它的队员的“Drop your weapon!”喊话覆盖则按 2 倍（默认 8%）判定。2027-01-02 起 HVT 有单独的余光/门槛处理：保留 LOS、距离衰减、室内外与昼夜照度计算，但拟真白天室外不再直接丢弃 HVT 的余光命中（余光按 `baseMs=glanceMs` 计并在室外照度求和中计入），且拟真有效时长门槛从 150ms 降为 50ms（`kHvtMinStunMs`）；HVT 余光不受全局 `glanceMax` 预算限制也不消耗该预算。达到门槛后进入正常 `ApplyDazzle` 并立即强制投降。
 
 ## 当前致盲判定与行为
 
@@ -121,7 +121,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 常亮灯只在直射眼睛时致盲一次；频闪灯在直射之外，若身体在完整光锥内且处于视野中，则按余光处理（默认 50% 时长，每 0.3 秒窗口最多 2 个目标）。
 - 距离衰减：2m 内满时长，灯光射程边缘剩默认 40%。
 - 拟真算法：`blindAlgorithm` 默认 `kBlindRealistic`（1，拟真），`0` 为 `kBlindClassic`（经典）；旧配置键 `blindRealistic` 仅在新键缺失时用于迁移。经典使用标准公式；拟真白天先按 `Roof_Client::IsPointUnderAnyRoof(eye, true)` 判断目标头顶是否有屋顶：屋顶下乘 `0.6`，露天忽略余光并按多灯照度相加、距离、自动聚光、偏离中心衰减；另包含暗适应首次闪光、近距离首次直眼后像、中心凝视、灯光颜色加成。详见下文“拟真致盲算法（昼夜 + 室内外）”。
-- 多灯叠加：同一帧/2ms 内同一目标被多个不同队友的灯照到，每多一盏额外 +50%，最高 3 倍；最多记录 4 个来源。`blindStackPct > 0` 时，多灯夹角夹击加成在标准与拟真模式下都生效（最高 +25%，仍封顶 3 倍）；`blindStackPct = 0` 时关闭夹角加成。拟真模式的白天露天由照度相加取代固定 +50% 叠加。时间回退（回放/暂停跳转）时清空目标的来源记录，避免旧时间戳来源复活；来源记录与倍率计算在 `src/gameplay/LightHitTracker.h`，离线单测 `tests/LightHitTrackerTests.cpp` 覆盖同帧多灯、同队员重复、快速交替、时间回退、来源上限与倍率封顶。
+- 多灯叠加：同一帧或上一帧（按每帧递增的帧号判定，见 `src/gameplay/blind/util/LightHitTracker.h`，2027-01-02 由 2ms 游戏时间窗改为帧号，避免低帧率/卡顿/暂停时游戏时间一步跨过窗口导致叠加随机失效）内同一目标被多个不同队友的灯照到，每多一盏额外 +50%，最高 3 倍；最多记录 4 个来源。`blindStackPct > 0` 时，多灯夹角夹击加成在标准与拟真模式下都生效（最高 +25%，仍封顶 3 倍）；`blindStackPct = 0` 时关闭夹角加成。拟真模式的白天露天由照度相加取代固定 +50% 叠加。时间回退（回放/暂停跳转）时清空目标的来源记录，避免旧时间戳来源复活；来源记录与倍率计算在 `src/gameplay/blind/util/LightHitTracker.h`，离线单测 `tests/blind/LightHitTrackerTests.cpp` 覆盖同帧多灯、同队员重复、快速交替、时间回退、来源上限与倍率封顶。
 - 状态施加：
   - 所有命中目标都吃 `CmdStun`。
   - 敌人被余光命中不调用 `CmdPinned`；被直射眼睛时约 50% 概率调用 `CmdPinned`，其余只吃眩晕，眩晕结束后交给原版 AI 恢复行动。队友仍保持原有始终 pinned 逻辑。
@@ -130,9 +130,9 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 
 ## 拟真致盲算法（昼夜 + 室内外）
 
-- 来源与日期：2027-01-02 从当前 `DoorKickers2.pdb` 查得公开静态符号 `?IsPointUnderAnyRoof@Roof_Client@@SA_NAEBVVector3@@_N@Z`，即 `bool Roof_Client::IsPointUnderAnyRoof(const Vector3& origin, bool ignorePower)`；同时确认地图 XML 使用 `<Entity template="Roof">` 的 `<PolyShape>` 描述屋顶轮廓。`src\gameplay\BlindGame.h` 以 `dk2ml::Optional` 按 PDB 名称绑定，不写偏移。
+- 来源与日期：2027-01-02 从当前 `DoorKickers2.pdb` 查得公开静态符号 `?IsPointUnderAnyRoof@Roof_Client@@SA_NAEBVVector3@@_N@Z`，即 `bool Roof_Client::IsPointUnderAnyRoof(const Vector3& origin, bool ignorePower)`；同时确认地图 XML 使用 `<Entity template="Roof">` 的 `<PolyShape>` 描述屋顶轮廓。`src\gameplay\blind\adapter\BlindGame.h` 以 `dk2ml::Optional` 按 PDB 名称绑定，不写偏移。
 - 地图覆盖（2027-01-02 读取游戏 `data_store.zip` XML 统计）：原版地图 118 张中 115 张有 `Roof` 实体；随机地图 zip 的 66 个 XML 模板中 22 个有 `Roof` 实体（随机生成时是否另有屋顶未验证）。
-- 判定与公式（`src\gameplay\Blind.cpp`）：
+- 判定与公式（`src\gameplay\blind\state\BlindStateMachine.cpp`、`src\gameplay\blind\rule\BlindRules.cpp`、`src\gameplay\blind\runtime\BlindObservation.cpp`）：
   - 仅当设置 `blindAlgorithm == kBlindRealistic`、`GameCommon::m_isNightTime` 可读且屋顶绑定可用时启用（`realisticEnabled`）；屋顶绑定或夜/昼标志不可用时全部按经典公式 fail-open。`realisticDay = realisticEnabled && !m_isNightTime`。
   - 在 `Blind_FlushFrame` 的 `OnFrame` 阶段读取真实 `m_isNightTime`，不受 `Lasers.cpp` 临时伪造夜视标志影响。
   - 取敌人眼睛点 `eye` 调 `IsPointUnderAnyRoof(&eye, true)`；`ignorePower = true`（PDB 局部变量名，语义按“忽略电源状态、只按屋顶几何判断”使用，**未验证**）。
@@ -146,9 +146,9 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
     - 近距离后像：拟真模式下 `newExposure && !glance && distance <= 2.0m` 且乘完基础/拟真倍率后 `> 150ms` 时，额外加 `250ms`；每名目标只在首次强曝光加一次，队友护目镜减半在后。
   - 夜晚（`realisticEnabled && !realisticDay`）：`appliedMs = int(baseMs * colorFactor * gazeFactor * darkMul)`；不再是完全不变，白灯正对中心首次约 ×1.05×1.15，再叠后像/比例叠加。
   - 白天屋顶下：`appliedMs = int(baseMs * 0.6 * colorFactor * gazeFactor * darkMul)`；不做偏离中心额外衰减，也不清零余光。
-  - 白天露天：跳过所有 `glance` 命中（余光清零）。先对通过 LOS 的全部直眼命中计算归一化照度贡献并求和：
+  - 白天露天：普通目标跳过所有 `glance` 命中（余光清零）；HVT 例外，余光命中仍计入距离/照度计算（`OutdoorDayFactor(..., includeGlance = isVip)`）。先对通过 LOS 的命中计算归一化照度贡献并求和：
     `c_i = (1.8 / d_i)^2 * center_i * colorFactor_i * gazeFactor_i * (focused_i ? 1.4 : 1)`，`S = min(1, Σ c_i)`，`dayMul = 0.5 * S²`；每个命中 `appliedMs = int(baseMs_i * dayMul)`。单灯 2m 中心约 0.5 秒、2.5m 约 0.2 秒，多灯叠加可让原本偏弱/偏心的光重新接近 0.5 倍上限；`blindStackPct` 的固定 +50% 叠加在此分支不使用，避免和照度相加重复计算。
-  - `baseMs = (glance ? glanceMs : stunMs) * DistanceFalloff(distance, rangeM)`（浮点）；拟真倍率乘完后若 `<= 150ms` 直接跳过该次命中，不再抬到 `151ms`；队友护目镜的减半/最小 151ms 规则保持在后。
+  - `baseMs = (glance ? glanceMs : stunMs) * DistanceFalloff(distance, rangeM)`（浮点）；拟真倍率乘完后，普通目标若 `<= 150ms` 直接跳过该次命中，不再抬到 `151ms`；HVT 有效门槛为 `<= 50ms` 才跳过（`kHvtMinStunMs`）。队友护目镜的减半/最小 151ms 规则保持在后。
   - 多灯夹角加成（标准与拟真模式通用）：若通过 LOS/衰减过滤后仍有 `>= 2` 个命中且 `blindStackPct > 0`，对每个光源取目标眼睛到灯的水平单位向量 `u_i`，`spread = 1 - |Σu_i| / n`，`t = clamp((spread - 0.05) / 0.35, 0, 1)`，`crossfireMul = 1 + 0.25 * t`（同向 1.0，约 90° 约 1.17，反向 1.25）。标准模式、拟真夜晚/室内：`stackMul = min(3, baseStack * crossfireMul)`；拟真白天露天：`stackMul = crossfireMul`（照度相加已计入多灯）。`blindStackPct = 0` 时 `crossfireMul = 1`。
   - 室内外结果按目标实体 ID 缓存在 `Exposed`，目标移动超过 0.35m 才重新查询；非白天、关闭拟真或绑定缺失时不调用屋顶函数。
   - 性能：不新增 Hook、射线、容器遍历或堆分配；颜色系数每帧每灯一次；照度求和与多灯夹角向量都是对既有命中数组的 O(n) 额外遍历（命中上限 32，夹角向量仅在 `>= 2` 个命中且 `blindStackPct > 0` 时计算）；`TargetHit` 增加 1 个 float；夜晚/屋顶外不额外调用屋顶查询。
@@ -208,7 +208,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 默认 2m 内 100%，射程边缘 40%。
 - 基础时长：`appliedMs = int((glance ? glanceMs : stunMs) * falloff)`；若结果 `<= 150ms` 则抬到 `151ms`。队友护目镜开启时：余光直接无效；直射眼睛 `appliedMs = max(appliedMs / 2, 151)`。
 - 余光预算：每 `blindGlanceWindowS`（默认 0.3s）窗口内最多成功施加余光 `blindGlanceMax`（默认 2）次；`blindGlanceMax <= 0` 不限制；窗口按客户端游戏时间重置。
-- 多灯叠加：同一目标在 2ms 内被不同开灯士兵的灯照到，最多记录 4 个来源；`stackMul = clamp(1 + (activeLights - 1) * blindStackPct / 100, 1, 3)`；最终 `boostedMs = int(appliedMs * stackMul)`。默认每多一盏 +50%，上限 3 倍。
+- 多灯叠加：同一目标在当前帧或上一帧内被不同开灯士兵的灯照到（按帧号判定，不用游戏时间），最多记录 4 个来源；`stackMul = clamp(1 + (activeLights - 1) * blindStackPct / 100, 1, 3)`；最终 `boostedMs = int(appliedMs * stackMul)`。默认每多一盏 +50%，上限 3 倍。
 - 频闪刷新：`exposureGapMs = int(blindSteadyGapS * 1000)`，`minIntervalMs = int(blindMinIntervalS * 1000)`；`appliedRefreshMs = max(boostedMs / 2, minIntervalMs)`。频闪在上次 `lastStunMs` 后未达到 `appliedRefreshMs` 时视为刷新帧，不重复调用 `CmdStun`，只更新暴露时间；刷新期间 LOS 复查间隔 `losRecheckMs = clamp(exposureGapMs / 2, 20, 150)`。
 - 曝光判定：`newExposure = now < lastLitMs || now - lastLitMs > exposureGapMs`；常亮灯同一次曝光只致盲一次，频闪按刷新周期重复施加。
 - 视野与眼睛：
@@ -233,7 +233,7 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
 - Auto 模式：每次交战开始时用独立 `mt19937 g_autoRng`（`random_device` 种子）取 `g_autoRng() & 1`：结果为 1 选随机频闪，为 0 选普通频闪；选择按 `Human_Client` 缓存到本次交战结束/脱战，再交战时重新随机；非 Auto 模式或脱战会清除缓存。因此 Auto 是 50/50 权重，不是按敌人数量或状态动态决定，且不同运行不保证复现。
 - Smart auto 模式：`BehaviorMode` 在末尾追加值 4（原有 Auto/Steady/Strobe/Random 的 0~3 保存值不变）。每次交战开始按目标快照选择一次并复用 `g_autoModes` 缓存：有可见目标且候选数量 `<=1` 且最近可见目标距离 `>6m` 时选 `Steady on`；候选数量 `>=2`、最近可见目标距离 `<=6m` 或没有可见目标时，沿用 Auto 的 50/50 随机选择 `Strobe`/`Random strobe`。旧 Auto 的纯随机逻辑不变。
 - 目标快照：`AimedEnemy` 扫描返回最近可见敌人 ID、最近可见距离和瞄准锥内候选数量；候选数量只按存活/未投降/非 FOW 隐藏/距离/±10° 方向过滤，不逐个候选做 LOS，仅对最近可见目标做 LOS。`Aim`/Smart auto 扫描按 `kAimCheckMs = 100ms` 节流，自动聚光按 `kFocusCheckMs = 200ms` 节流，均按实体 ID 错开；`Aim` 结构同时保存 `candidateCount` 和 `nearestDistanceM`，Smart auto 与自动聚光共用同一份快照，不新增每帧 `EachHuman` 或候选级射线。
-- 自动聚光：`lightAutoFocus` 默认开启，`lightFocusDistanceM` 默认 8m（范围 3~20m）。灯亮且最近可见目标距离 `>=` 阈值时使用聚光样式：`focusedWidthDeg = clamp(baseWidthDeg * 0.5, 10, baseWidthDeg)`，`focusedRangeM = clamp(baseRangeM * 1.8, baseRangeM, 25)`；否则或没有可见目标时使用基础宽光。`UpdatePre` 将聚光结果存入状态位 `kLightFocused=128`，`UpdatePost` 只复制一份 `LightStyle` 栈对象并同时传给 `Lights_Show` / `Blind_AddLight`，不加快捷键。
+- 自动聚光：`lightAutoFocus` 默认开启，`lightFocusDistanceM` 默认 8m（范围 3~20m）。灯亮且最近可见目标距离 `>=` 阈值时使用聚光样式：`focusedWidthDeg = clamp(baseWidthDeg * 0.5, 10, baseWidthDeg)`，`focusedRangeM = clamp(baseRangeM * 1.8, baseRangeM, 25)`；进入聚光后需距离降到 `阈值 - 1m` 以下才退出，避免目标在阈值附近时频闪；否则或没有可见目标时使用基础宽光。`UpdatePre` 将聚光结果存入状态位 `kLightFocused=128`，`UpdatePost` 只复制一份 `LightStyle` 栈对象并同时传给 `Lights_Show` / `Blind_AddLight`，不加快捷键。
 - 交战触发：`engageOnAim` 时搜索前方 25m、±10°、LOS 视角 20°、眼高 1.8m 内最近的可见敌人；先收集锥内候选并按距离从近到远做 LOS，找到最近可见目标即停止；同一敌人保持 `aimSettleS * 1000` 毫秒后触发；开火或瞄准触发后保持 `holdS * 1000` 毫秒；瞄准扫描最多每 100ms 一次，各队员按实体 ID 错开首次检测相位；`aimSettleS = 0` 仍保留 100ms 节流；破拆霰弹门不触发开火事件。附近敌方开火（250ms 窗口、默认 12m 半径、90° 开火方向内且有视线、LOS 每名队员最多每 50ms 一次）同样会设置 `g_lastEngaged` 并按 `holdS` 保持。
 - 交付给 `Blind_AddLight` / `Blind_FlushFrame` 的频闪状态与 `Lights` 的物理开关状态分离：频闪只是渲染相位；开关提示音在逻辑状态（关闭 / 常亮 / 频闪）切换时播放一次，频闪内部明暗帧不重复播放；常亮切到频闪也会播放一次。
 
@@ -249,12 +249,12 @@ HVT（`Human_Template::isVIP`）被灯光致盲后总是走这套流程；普通
   - 频闪持续照射且 `now - continuousSinceMs >= blindAdaptAfterS * 1000` 时触发适应（不再要求 `!newExposure`）：`adaptUntilMs = max(now, lastStunEndMs) + blindAdaptWindowS * 1000`，并重置 `continuousSinceMs = now`；本帧不调用 `CmdStun`、投降或压制。
   - 当 `now < adaptUntilMs` 时不再施加新眩晕/压制/投降判定，只更新 `lastLitMs`；因此无论多灯叠加把眩晕延长到多久，目标在眩晕结束后至少获得完整 `blindAdaptWindowS` 的恢复窗口。
   - 适应窗口结束后重置 `continuousSinceMs = now`，若仍被照到可重新进入下一轮致盲/适应循环；时间倒退（`now < lastLitMs`）时清空适应计时。
-  - 适应触发时对普通敌人调用现有 `Blind_RetreatAfterDazzle(..., newExposure=true, remainingStunMs, now)`：复用 `blindRetreatPct` 随机，`remainingStunMs = max(lastStunEndMs - now, 0)`，已在退避中的目标只延长，不新增随机或行为。
+  - 适应触发时对普通敌人调用现有 `RetreatAfterDazzle(..., newExposure=true, remainingStunMs, now)`：复用 `blindRetreatPct` 随机，`remainingStunMs = max(lastStunEndMs - now, 0)`，已在退避中的目标只延长，不新增随机或行为。
 - 旧机制兼容：`blindAdaptAfterS = 0` 时跳过适应检查并清除已有 `adaptUntilMs`，行为回到原来的频闪续晕；HVT 投降、普通敌人投降概率和退避规则不变。
 
 ### 随机数、概率与语音规则
 
-- 致盲模块使用 `std::mt19937 g_rng{std::random_device{}()}`；`BlindRollChance(percent)` 实现为 `percent > 0 && int(rng() % 100) < int(percent)`，`percent` 会截断为整数百分比（例如 2.9 按 2 处理）。以下概率都只在 `newExposure` 时掷一次：
+- 致盲模块使用 `std::mt19937 g_rng{std::random_device{}()}`；`RollChance(percent)` 实现为 `percent > 0 && percent < 100` 时 `(rng() % 10000) / 10000.0 < percent * 0.01`（0.01% 分辨率，支持小数百分比；2027-01-02 前为 `int(rng() % 100) < int(percent)`，小数被截断），`percent >= 100` 恒真、`<= 0` 恒假。以下概率都只在 `newExposure` 时掷一次：
   - 敌人直射眼睛是否 `CmdPinned`：固定 `50%`；余光不掷（不压制）；队友固定压制；
   - 普通致盲喊叫：`blindShout`，默认 25%；
   - 背身惊动喊叫：`blindBackShout`，默认 45%；

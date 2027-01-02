@@ -10,6 +10,8 @@
 #include "dk2ml.hpp"
 #include "game/Game.h"
 
+namespace blind::adapter {
+
 class BlindGame {
   public:
     // What a flashbang's stun does: Human_Server::CmdStun(ms), the server and its entity table.
@@ -108,3 +110,5 @@ class BlindGame {
                Brain_m_currentBehavior.Resolved() && BrainStopActiveActivity;
     }
 };
+
+} // namespace blind::adapter

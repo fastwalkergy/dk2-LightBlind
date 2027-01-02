@@ -6,9 +6,13 @@
 
 #include <cstring>
 
-#include "BlindGame.h"
+#include "gameplay/blind/adapter/BlindGame.h"
 #include "Lasers.h"
 #include "game/Game.h"
+
+namespace blind::effect {
+
+using blind::adapter::BlindGame;
 
 SurrenderHold g_surrenderHold;
 
@@ -18,7 +22,7 @@ bool g_loggedMissing = false;
 
 } // namespace
 
-void* Blind_FindBehavior(const char* wanted)
+void* FindBehavior(const char* wanted)
 {
     if (!BlindGame::CanSwitchBehavior()) {
         return nullptr;
@@ -56,7 +60,7 @@ bool SurrenderHold::TakeOver(void* serverHuman, uint32_t id)
         }
         return false;
     }
-    void* hostage = Blind_FindBehavior("Hostage");
+    void* hostage = FindBehavior("Hostage");
     if (!hostage) {
         if (!g_loggedMissing) {
             g_loggedMissing = true;
@@ -72,3 +76,5 @@ bool SurrenderHold::TakeOver(void* serverHuman, uint32_t id)
     BlindGame::Brain_m_currentBehavior(brain) = hostage;
     return true;
 }
+
+} // namespace blind::effect

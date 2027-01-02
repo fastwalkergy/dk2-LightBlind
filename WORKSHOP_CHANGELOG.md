@@ -11,6 +11,8 @@ Workshop 更新日志（新条目置顶；中文在上、英文在下；只写�
 - 改进放下武器喊话：改为由实际用灯照到敌人、视线无遮挡且在 10 米内的队员自动喊话，不同队员各自冷却（同一队员 2 秒冷却、喊话覆盖 1.2 秒）；新增第 5 条英文语音，5 条语音采用洗牌袋随机，每轮都会轮到且不会立即重复；被喊话覆盖的敌人投降概率为 2 倍。
 - 调整普通敌人被灯光致盲后的默认投降概率为 4%（被放下武器喊话覆盖时为 8%），可在设置中调整。
 - 回放支持语音与灯光开关音按原始位置重放，并记录和重放每名队员灯光的开关、常亮、频闪状态；修复部分即时回放中灯光、语音和声音不重放的问题。
+- 修复多灯叠加在低帧率、卡顿或暂停时可能随机失效的问题；现在按帧判定，连续帧内照到同一目标的灯都会计入叠加。
+- 概率类设置（投降、退避、喊叫等）现在支持小数百分比（0.01% 精度），此前小数部分会被忽略。
 
 English
 
@@ -19,6 +21,8 @@ English
 - Improved the drop-weapon command: only a trooper whose light actually reaches the enemy with clear line of sight and within 10 m shouts, with per-trooper cooldowns (2 s cooldown and a 1.2 s cover window for the same trooper); added a fifth English voice clip and a shuffled bag so all five clips play once per cycle with no immediate repeat; enemies covered by a shout roll 2x the surrender chance.
 - Adjusted the default surrender chance for regular enemies dazzled by a light to 4% (8% when covered by a drop-weapon shout), adjustable in settings.
 - Replays now restore voice clips and switch clicks at their original positions, and record/replay each trooper's light on/off, steady and strobe state; fixed some instant replays where light states, voices and sounds were not replayed.
+- Fixed multi-light stacking randomly failing at low frame rates, during lag or pauses; stacking is now judged per frame, so lights hitting the same target within consecutive frames all count.
+- Chance-based settings (surrender, retreat, shouts, etc.) now support fractional percentages (0.01% resolution); fractional parts were previously ignored.
 
 ---
 

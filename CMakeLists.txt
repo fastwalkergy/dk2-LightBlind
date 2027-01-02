@@ -16,14 +16,20 @@ endif()
 add_library(${PROJECT_NAME} SHARED
     src/Plugin.cpp
     src/game/Game.cpp
-    src/gameplay/Blind.cpp
-    src/gameplay/BlindAlertBack.cpp
-    src/gameplay/BlindPanic.cpp
-    src/gameplay/BlindRetreat.cpp
-    src/gameplay/BlindSurrender.cpp
-    src/gameplay/BlindSurrenderHold.cpp
-    src/gameplay/BlindVoice.cpp
     src/gameplay/PositionalSound.cpp
+    src/gameplay/blind/BlindEntry.cpp
+    src/gameplay/blind/effect/BlindAlertBack.cpp
+    src/gameplay/blind/effect/BlindEffectExecutor.cpp
+    src/gameplay/blind/effect/BlindPanic.cpp
+    src/gameplay/blind/effect/BlindRetreat.cpp
+    src/gameplay/blind/effect/BlindSurrender.cpp
+    src/gameplay/blind/effect/BlindSurrenderHold.cpp
+    src/gameplay/blind/effect/BlindVoice.cpp
+    src/gameplay/blind/rule/BlindRules.cpp
+    src/gameplay/blind/runtime/BlindController.cpp
+    src/gameplay/blind/runtime/BlindObservation.cpp
+    src/gameplay/blind/state/BlindStateMachine.cpp
+    src/gameplay/blind/state/BlindStateStore.cpp
     src/lasers/Engagement.cpp
     src/lasers/Guns.cpp
     src/lasers/Lasers.cpp
@@ -46,5 +52,11 @@ add_custom_target(build_time ALL
     BYPRODUCTS ${BUILD_TIME_HEADER})
 add_dependencies(${PROJECT_NAME} build_time)
 
-add_executable(light_hit_tests tests/LightHitTrackerTests.cpp)
+add_executable(light_hit_tests tests/blind/LightHitTrackerTests.cpp)
 target_include_directories(light_hit_tests PRIVATE src)
+
+add_executable(blind_rules_tests tests/blind/BlindRulesTests.cpp src/gameplay/blind/rule/BlindRules.cpp)
+target_include_directories(blind_rules_tests PRIVATE src)
+
+add_executable(blind_state_machine_tests tests/blind/BlindStateMachineTests.cpp src/gameplay/blind/rule/BlindRules.cpp src/gameplay/blind/state/BlindStateMachine.cpp)
+target_include_directories(blind_state_machine_tests PRIVATE src)

@@ -10,10 +10,12 @@
 #include <utility>
 #include <vector>
 
-#include "BlindInternal.h"
+#include "BlindModules.h"
 #include "Lasers.h"
-#include "PositionalSound.h"
+#include "gameplay/PositionalSound.h"
 #include "game/Game.h"
+
+namespace blind::effect {
 
 namespace {
 
@@ -171,8 +173,7 @@ bool CreateSound(SoundTemplate sound, uint32_t sourceId)
 {
     if (SoundMuted(sound)) {
         return true; // keep voice timing/outcomes unchanged; only skip creating the emitter
-    }
-    game::Vector3 position{};
+    }    game::Vector3 position{};
     bool hasPosition = false;
     if (void* speaker = sourceId ? Units_Human(sourceId) : nullptr) {
         position = game::Entity_Common_m_origin(speaker);
@@ -215,18 +216,21 @@ bool PlaySound(SoundTemplate sound, uint32_t sourceId, int now)
         return true; // replay playback plays the recorded event instead
     }
     RecordVoiceEvent(sound, sourceId, now);
-    return CreateSound(sound, sourceId);
+    const bool ok = CreateSound(sound, sourceId);
+    DebugLog("blind: voice %s source=%u muted=%d ok=%d now=%d", kSoundTemplates[sound], sourceId,
+             SoundMuted(sound) ? 1 : 0, ok ? 1 : 0, now);
+    return ok;
 }
 
 // Picks a random clip from the pool, never the same clip twice in a row within that pool, and applies the global and
 // per-enemy cooldowns. The cooldowns are game time, so they stop while paused and slow down with slow motion.
-bool PlayVoice(const SoundTemplate* pool, int count, Exposed& exposed, int now, uint32_t sourceId, SoundTemplate& last)
+bool PlayVoice(const SoundTemplate* pool, int count, int& lastVoiceMs, int now, uint32_t sourceId, SoundTemplate& last)
 {
-    if (count <= 0 || BlindInCooldown(now, g_lastVoiceMs, kVoiceGlobalCooldownMs) ||
-        BlindInCooldown(now, exposed.lastVoiceMs, kVoiceHumanCooldownMs)) {
+    if (count <= 0 || InCooldown(now, g_lastVoiceMs, kVoiceGlobalCooldownMs) ||
+        InCooldown(now, lastVoiceMs, kVoiceHumanCooldownMs)) {
         return false;
     }
-    int index = static_cast<int>(BlindRng()() % count);
+    int index = static_cast<int>(Rng()() % count);
     if (count > 1 && pool[index] == last) {
         index = (index + 1) % count;
     }
@@ -236,13 +240,13 @@ bool PlayVoice(const SoundTemplate* pool, int count, Exposed& exposed, int now, 
     }
     g_lastVoiceMs = now;
     last = sound;
-    exposed.lastVoiceMs = now;
+    lastVoiceMs = now;
     return true;
 }
 
 // The drop-weapon command is rule-driven (team cooldown covers it), so other voices' cooldown doesn't suppress it.
 // A shuffled bag plays every clip once per cycle (pseudo-random order) and avoids repeating across bag boundaries.
-bool PlayDropWeaponVoice(Exposed& exposed, int now, uint32_t sourceId)
+bool PlayDropWeaponVoice(int& lastVoiceMs, int now, uint32_t sourceId)
 {
     constexpr int count = static_cast<int>(std::size(kDropWeaponShouts));
     if (g_dropWeaponBagPos >= count) {
@@ -250,7 +254,7 @@ bool PlayDropWeaponVoice(Exposed& exposed, int now, uint32_t sourceId)
             g_dropWeaponBag[i] = i;
         }
         for (int i = count - 1; i > 0; --i) {
-            const int j = static_cast<int>(BlindRng()() % (i + 1));
+            const int j = static_cast<int>(Rng()() % (i + 1));
             std::swap(g_dropWeaponBag[i], g_dropWeaponBag[j]);
         }
         if (count > 1 && kDropWeaponShouts[g_dropWeaponBag[0]] == g_lastDropWeapon) {
@@ -264,7 +268,7 @@ bool PlayDropWeaponVoice(Exposed& exposed, int now, uint32_t sourceId)
     }
     g_lastVoiceMs = now;
     g_lastDropWeapon = sound;
-    exposed.lastVoiceMs = now;
+    lastVoiceMs = now;
     return true;
 }
 
@@ -337,7 +341,7 @@ void LoadReplay(const void* data, size_t size, void*)
 
 } // namespace
 
-bool Blind_DropWeaponCommand(Exposed& exposed, uint32_t sourceId, float distanceM, int now)
+bool DropWeaponCommand(int& lastVoiceMs, uint32_t sourceId, float distanceM, int now)
 {
     if (now < g_dropCommandClockMs) {
         ResetDropCommands();
@@ -345,38 +349,43 @@ bool Blind_DropWeaponCommand(Exposed& exposed, uint32_t sourceId, float distance
     if (now > g_dropCommandClockMs) {
         g_dropCommandClockMs = now;
     }
-    if (!g_settings.blindDropWeapon || sourceId == 0 || distanceM > kDropWeaponRangeM) {
+    if (!g_settings.blindDropWeapon) {
+        return false;
+    }
+    if (sourceId == 0 || distanceM > kDropWeaponRangeM) {
         return false;
     }
     DropCommandState& state = DropCommandStateFor(sourceId);
     if (now < state.coverUntilMs) {
         return true; // covered by this trooper's shout still in the air
     }
-    if (BlindInCooldown(now, state.lastMs, kDropWeaponCooldownMs)) {
+    if (InCooldown(now, state.lastMs, kDropWeaponCooldownMs)) {
         return false;
     }
     state.lastMs = now;
     state.coverUntilMs = now + kDropWeaponCoverMs;
-    PlayDropWeaponVoice(exposed, now, sourceId);
+    PlayDropWeaponVoice(lastVoiceMs, now, sourceId);
+    DebugLog("blind: drop-weapon command issued by trooper %u (distance %.1f m, gameTime=%d)", sourceId, distanceM,
+             now);
     return true;
 }
 
-bool Blind_PlayVoice(BlindVoicePool pool, Exposed& exposed, int now, uint32_t sourceId)
+bool PlayVoice(BlindVoicePool pool, int& lastVoiceMs, int now, uint32_t sourceId)
 {
     switch (pool) {
     case BlindVoicePool::Cries:
-        return PlayVoice(kBlindCries, static_cast<int>(std::size(kBlindCries)), exposed, now, sourceId, g_lastCry);
+        return PlayVoice(kBlindCries, static_cast<int>(std::size(kBlindCries)), lastVoiceMs, now, sourceId, g_lastCry);
     case BlindVoicePool::BackShouts:
-        return PlayVoice(kBackShouts, static_cast<int>(std::size(kBackShouts)), exposed, now, sourceId,
+        return PlayVoice(kBackShouts, static_cast<int>(std::size(kBackShouts)), lastVoiceMs, now, sourceId,
                          g_lastBackShout);
     case BlindVoicePool::DropWeapon:
-        return PlayVoice(kDropWeaponShouts, static_cast<int>(std::size(kDropWeaponShouts)), exposed, now, sourceId,
+        return PlayVoice(kDropWeaponShouts, static_cast<int>(std::size(kDropWeaponShouts)), lastVoiceMs, now, sourceId,
                          g_lastDropWeapon);
     }
     return false;
 }
 
-void BlindVoice_MissionStart()
+void VoiceMissionStart()
 {
     g_lastVoiceMs = -1000000;
     g_lastCry = kSoundCount;
@@ -397,7 +406,7 @@ void BlindVoice_MissionStart()
 
 // Called once per client frame: stops any voice emitter whose speaker has died or left the map.
 // One EachHuman pass checks all live sources instead of scanning once per sound slot.
-void Blind_SoundTick()
+void SoundTick()
 {
     if (!*game::g_pGameClient || game::GameCommon_IsReplaying()) {
         return; // replay playback has no live speaker tracking; let recorded clips finish
@@ -446,7 +455,7 @@ void Blind_SoundTick()
     }
 }
 
-void Blind_AudioReplayTick()
+void AudioReplayTick()
 {
     if (g_voiceFallbackUsed && g_voiceSavedValid && game::GameCommon_IsReplaying()) {
         g_voiceSavedAt = std::chrono::steady_clock::now();
@@ -484,11 +493,15 @@ void Blind_AudioReplayTick()
     while (cursor.next < events.size() && events[cursor.next].timeMs <= now) {
         const VoiceReplayEvent& event = events[cursor.next++];
         CreateSound(static_cast<SoundTemplate>(event.sound), event.sourceId);
+        DebugLog("replay: voice event t=%d sound=%s source=%u", event.timeMs,
+                 kSoundTemplates[event.sound], event.sourceId);
     }
     cursor.lastTimeMs = now;
 }
 
-bool Blind_AddReplayData(const DK2ML_API* api)
+bool AddVoiceReplayData(const DK2ML_API* api)
 {
     return dk2ml::AddReplayData(api, kVoiceReplayKey, SaveReplay, LoadReplay);
 }
+
+} // namespace blind::effect
